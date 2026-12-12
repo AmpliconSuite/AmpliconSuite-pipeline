@@ -10,7 +10,9 @@ Record the intended versions and commit SHAs for all four components. Update ver
 - AA: `src/AmpliconArchitect.py`
 - AC: `ampclasslib/_version.py`
 - BFBArchitect: `bfbarchitect/_version.py`
-- PAA containers: `docker/requirements/requirements.txt` and `singularity/requirements/requirements.txt`
+- PAA containers: `docker/requirements/requirements.txt` and `singularity/requirements/requirements.txt`, and the
+  component refs (`PAA_REF`, `AA_REF`, `AC_REF`) in `docker/Dockerfile` and `singularity/ampliconsuite-pipeline.def`.
+  Set these to the release tags you are about to create.
 - AC packaging: `pyproject.toml` and `requirements.txt`
 - standalone installer: `install.sh`
 
@@ -50,7 +52,7 @@ Also run each component's native test suite. Verify imported package versions an
 Exercise three independent installation surfaces:
 
 1. Run `install.sh` in a disposable, minimal environment and complete a small end-to-end AA+AC analysis.
-2. Build Docker from `docker/Dockerfile` with a local candidate tag, then launch a standalone run through `docker/run_paa_docker.py`.
+2. Build Docker from `docker/Dockerfile` with a local candidate tag, then launch a standalone run through `docker/run_paa_docker.py`. The release tags in the recipe do not exist yet, so pass the pushed candidate commits: `--build-arg PAA_REF=<sha> --build-arg AA_REF=<sha> --build-arg AC_REF=<sha>`. Check that `AmpliconSuite-pipeline.py --version` runs by name in the image.
 3. Convert the candidate Docker image to a SIF with `apptainer build <candidate>.sif docker-daemon://<candidate tag>`, then launch standalone and grouped runs through the Python wrappers. The wrappers use `apptainer` if it is available and `singularity` otherwise.
 
 `singularity/ampliconsuite-pipeline.def` remains available for building a SIF without Docker, but published SIFs come from the Docker image so that both distributions have the same contents. If the definition changed, build it and check that it runs.
@@ -80,7 +82,7 @@ After candidate tests pass and all repositories are clean, create annotated vers
 
 ## 4. Build and publish containers
 
-Build the final Docker image only after the GitHub releases exist, then convert it to the final SIF. The Docker recipe downloads the PAA `master`, AA `master`, and AC `main` branch archives, so build immediately from verified release branch heads and do not merge later work until the build finishes. Re-run the launcher smoke matrix against the final artifacts.
+Build the final Docker image only after the GitHub releases exist, then convert it to the final SIF. Build from the PAA release tag without `--build-arg` overrides: the recipe's default refs are the release tags, so the image contains exactly the released code. Confirm the refs in `/home/programs/component_refs.txt` or with `docker inspect --format '{{json .Config.Labels}}'`. Re-run the launcher smoke matrix against the final artifacts.
 
 Tag Docker with the PAA version and update `latest` only after validation. Record the Docker digest and SIF SHA-256 before pushing. Registry login and pushes are explicit, separately authorized steps.
 
