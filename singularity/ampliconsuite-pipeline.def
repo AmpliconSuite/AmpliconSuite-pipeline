@@ -132,7 +132,7 @@ export AS_NO_REPO_CHECK=1
 
 
 %test
-command -v AmpliconSuite-pipeline.py GroupedAnalysisAmpSuite.py AmpliconArchitect.py amplicon_classifier.py
+for c in AmpliconSuite-pipeline.py GroupedAnalysisAmpSuite.py AmpliconArchitect.py amplicon_classifier.py; do command -v "$c" || exit 1; done
 AmpliconSuite-pipeline.py --version
 python3 -c 'import re, subprocess; v = subprocess.check_output(["samtools", "--version"]).decode(errors="replace").splitlines()[0]; m = re.match(r"samtools (\d+)\.(\d+)", v); assert m and tuple(map(int, m.groups())) >= (1, 21), "Container requires samtools >=1.21: " + v'
 ls /home/programs
