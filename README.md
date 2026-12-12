@@ -178,6 +178,9 @@ An example command might look like:
 
 `AmpliconSuite-pipeline/singularity/run_paa_singularity.py --sif /path/to/ampliconsuite-pipeline.sif -o /path/to/output_dir -s name_of_run -t 8 --bam bamfile.bam --run_AA --run_AC`
 
+#### Running the image directly (workflow engines):
+Workflow engines such as Cromwell, Nextflow and Snakemake usually run commands inside the image themselves instead of using the wrapper scripts. In the images, `AmpliconSuite-pipeline.py`, `GroupedAnalysisAmpSuite.py`, `AmpliconArchitect.py` and `amplicon_classifier.py` are on `PATH` and can be called by name. Mount your data repo at `/home/data_repo`, or set `AA_DATA_REPO` to where it is mounted. The component versions in an image are listed in `/home/programs/component_refs.txt` and in the image labels.
+
 ### Option E: Custom installation without installer script
 For environments where the installer cannot be used, see the [manual installation instructions](documentation/CUSTOM_INSTALL.md).
 
@@ -187,6 +190,7 @@ This can be done using the example command below. Specifying `[ref]_indexed` wil
 
 `AmpliconSuite-pipeline.py --download_repo [GRCh38|hg19|mm10|... or GRCh38_indexed|hg19_indexed...]`
 
+- Running the same command again updates an installed repo. The download is checked against the published md5 and unpacked next to the installed repo, which is replaced only once the new one is complete. Nothing from the old folder is kept, including files added to it later, such as a BWA index AmpliconSuite-pipeline built for alignment. Files at the top of `$AA_DATA_REPO`, such as `coverage.stats`, are kept.
 - Data repo files can also be downloaded manually and placed in the `$AA_DATA_REPO` directory.
    - Go [here](https://refs.ampliconrepository.org/?prefix=data/module_support_files/AmpliconArchitect/) to see available data repos and copy the URL of the one you want, then
       ```bash

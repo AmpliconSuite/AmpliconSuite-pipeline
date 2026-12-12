@@ -119,5 +119,50 @@ class AASolverLicenseValidationTests(unittest.TestCase):
             self.assertIsNone(config_validator._mosek_license_major(Path(tmpdir) / "missing.lic"))
 
 
+class SampleLogTests(unittest.TestCase):
+    """The sample log is shared with amplified_intervals.py, which appends to it from a subprocess."""
+
+    def setUp(self):
+        root = logging.getLogger()
+        self._saved = (list(root.handlers), root.level)
+
+    def tearDown(self):
+        root = logging.getLogger()
+        for handler in root.handlers:
+            handler.close()
+        root.handlers[:] = self._saved[0]
+        root.setLevel(self._saved[1])
+
+    def _init_logging(self, outdir):
+        args = SimpleNamespace(sample_name="S1", output_directory=outdir)
+        with patch.object(config_validator, "_build_command_string", return_value="cmd"):
+            paa_logfile, timing_logfile, _, _ = config_validator.initialize_logging_and_directories(args, "now")
+        timing_logfile.close()
+        return paa_logfile
+
+    def test_lines_appended_by_subprocess_survive_later_logging(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            paa_logfile = self._init_logging(tmpdir)
+            logging.info("before amplified_intervals")
+            # What amplified_intervals.py --logfile does: logging.basicConfig(filename=..., filemode='a')
+            with open(paa_logfile, "a") as other_process:
+                other_process.write("Filtered interval chr4:1-2 (conserved high signal region)\n")
+            logging.info("after amplified_intervals " + "x" * 200)
+
+            text = Path(paa_logfile).read_text()
+            self.assertIn("Filtered interval chr4:1-2 (conserved high signal region)", text)
+            self.assertLess(text.index("before amplified_intervals"), text.index("Filtered interval"))
+            self.assertLess(text.index("Filtered interval"), text.index("after amplified_intervals"))
+
+    def test_rerun_starts_a_fresh_log(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            Path(tmpdir, "S1.log").write_text("stale line from an earlier run\n")
+            paa_logfile = self._init_logging(tmpdir)
+            logging.info("new run")
+            text = Path(paa_logfile).read_text()
+            self.assertNotIn("stale line", text)
+            self.assertIn("new run", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,6 +64,9 @@ parser.add_argument("--cnsize_min", type=int, help="CN interval size (in bp) to 
 parser.add_argument("--no_cstats",
                     help="Do not read from or write to the $AA_DATA_REPO/coverage.stats file. (default not set).",
                     action='store_true')
+parser.add_argument("--no_repo_check",
+                    help="Do not check whether the local $AA_DATA_REPO is up to date with the latest version hosted "
+                    "online. Useful on systems without internet access.", action='store_true')
 parser.add_argument("--downsample", type=float,
                     help="AA downsample argument (see AA documentation)", default=10)
 
@@ -282,6 +285,8 @@ if args.no_filter:
 
 if args.no_cstats:
     argstring += " --no_cstats"
+if args.no_repo_check:
+    argstring += " --no_repo_check"
 
 if args.no_QC:
     argstring += " --no_QC"

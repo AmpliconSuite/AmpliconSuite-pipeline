@@ -88,19 +88,34 @@ RUN ln -s /usr/bin/python3 /usr/bin/python && \
     Rscript -e 'BiocManager::install("DNAcopy")' && \
     cnvkit.py version
 
+# Component sources. Each defaults to the release tag this PAA version bundles, so an image built from a PAA
+# release tag contains exactly the released code. To build a release candidate before the tags exist, pass a
+# branch or commit SHA, e.g. --build-arg AA_REF=<sha>. Keep these in step with paalib/_version.py and the
+# pinned bfbarchitect version in requirements/requirements.txt.
+ARG PAA_REF=v1.6.2
+ARG AA_REF=v1.6.r2
+ARG AC_REF=v2.0.1
+ARG NCM_REF=ef7a38c51dadbd4ef5b6b6db60775f239926f0a8
+
+LABEL org.opencontainers.image.title="AmpliconSuite-pipeline" \
+      org.opencontainers.image.source="https://github.com/AmpliconSuite/AmpliconSuite-pipeline" \
+      org.ampliconsuite.paa.ref="${PAA_REF}" \
+      org.ampliconsuite.aa.ref="${AA_REF}" \
+      org.ampliconsuite.ac.ref="${AC_REF}" \
+      org.ampliconsuite.ngscheckmate.ref="${NCM_REF}"
+
 # Grab required remote packages
-ADD https://github.com/AmpliconSuite/AmpliconArchitect/archive/master.zip /tmp/programs/AmpliconArchitect
-ADD https://github.com/AmpliconSuite/AmpliconClassifier/archive/main.zip /tmp/programs/AmpliconClassifier
-ADD https://github.com/AmpliconSuite/AmpliconSuite-pipeline/archive/master.zip /tmp/programs/AmpliconSuite
-ADD https://github.com/parklab/NGSCheckMate/archive/master.zip /tmp/programs/NGSCheckMate
+ADD https://github.com/AmpliconSuite/AmpliconArchitect/archive/${AA_REF}.zip /tmp/programs/AmpliconArchitect/source.zip
+ADD https://github.com/AmpliconSuite/AmpliconClassifier/archive/${AC_REF}.zip /tmp/programs/AmpliconClassifier/source.zip
+ADD https://github.com/AmpliconSuite/AmpliconSuite-pipeline/archive/${PAA_REF}.zip /tmp/programs/AmpliconSuite/source.zip
+ADD https://github.com/parklab/NGSCheckMate/archive/${NCM_REF}.zip /tmp/programs/NGSCheckMate/source.zip
 
 # Set environmental variables
 RUN echo export MOSEKLM_LICENSE_FILE=/home/mosek/ >> ~/.bashrc && \
     echo export AA_DATA_REPO=/home/data_repo >> ~/.bashrc && \
     echo export AA_SRC=/home/programs/AmpliconArchitect-master/src >> ~/.bashrc && \
     echo export AC_SRC=/home/programs/AmpliconClassifier-main >> ~/.bashrc && \
-    echo export NCM_HOME=/home/programs/NGSCheckMate-master/ >> ~/.bashrc && \
-    echo export AS_NO_REPO_CHECK=1 >> ~/.bashrc
+    echo export NCM_HOME=/home/programs/NGSCheckMate-master/ >> ~/.bashrc
 
 # A SIF built from this image has no .bashrc or %environment, so set these here too.
 ENV MOSEKLM_LICENSE_FILE=/home/mosek/ \
@@ -109,16 +124,31 @@ ENV MOSEKLM_LICENSE_FILE=/home/mosek/ \
     AC_SRC=/home/programs/AmpliconClassifier-main \
     NCM_HOME=/home/programs/NGSCheckMate-master/ \
     MPLCONFIGDIR=/tmp/.config/matplotlib \
-    AS_NO_REPO_CHECK=1
+    PATH=/home/programs/AmpliconSuite-pipeline-master:/home/programs/AmpliconArchitect-master/src:/home/programs/AmpliconClassifier-main:${PATH}
 
-# - Unpack downloaded packages
+# - Unpack downloaded packages into fixed directory names (the launchers, AA_SRC and AC_SRC use these paths,
+#   whatever ref was downloaded)
+# - Record the component refs in the image
+# - Make the entry-point scripts executable, so they run by name from PATH
 # - Copy required conf for NGSCheckMate
 # - Copy in CNVKit
 # - Clear temp package zips
-RUN unzip /tmp/programs/AmpliconArchitect/master.zip -d /home/programs && \
-    unzip /tmp/programs/AmpliconClassifier/main.zip -d /home/programs && \
-    unzip /tmp/programs/AmpliconSuite/master.zip -d /home/programs && \
-    unzip /tmp/programs/NGSCheckMate/master.zip -d /home/programs && \
+RUN for pair in AmpliconArchitect:AmpliconArchitect-master AmpliconClassifier:AmpliconClassifier-main \
+                AmpliconSuite:AmpliconSuite-pipeline-master NGSCheckMate:NGSCheckMate-master; do \
+        src="/tmp/programs/${pair%%:*}" && \
+        unzip -q "$src/source.zip" -d "$src/unpacked" && \
+        [ "$(ls "$src/unpacked" | wc -l)" -eq 1 ] && \
+        mv "$src/unpacked"/* "/home/programs/${pair#*:}" || exit 1; \
+    done && \
+    printf "PAA_REF=%s\nAA_REF=%s\nAC_REF=%s\nNCM_REF=%s\n" "${PAA_REF}" "${AA_REF}" "${AC_REF}" "${NCM_REF}" > /home/programs/component_refs.txt && \
+    chmod a+rx /home/programs/AmpliconSuite-pipeline-master/AmpliconSuite-pipeline.py \
+               /home/programs/AmpliconSuite-pipeline-master/GroupedAnalysisAmpSuite.py \
+               /home/programs/AmpliconArchitect-master/src/AmpliconArchitect.py \
+               /home/programs/AmpliconArchitect-master/src/amplified_intervals.py \
+               /home/programs/AmpliconClassifier-main/amplicon_classifier.py \
+               /home/programs/AmpliconClassifier-main/make_results_table.py && \
+    command -v AmpliconSuite-pipeline.py GroupedAnalysisAmpSuite.py AmpliconArchitect.py amplicon_classifier.py && \
+    AmpliconSuite-pipeline.py --version && \
     cp /home/programs/AmpliconSuite-pipeline-master/docker/paa_default_ncm.conf /home/programs/NGSCheckMate-master/ncm.conf && \
     cp `which cnvkit.py` /home/programs/cnvkit.py && \
     cp /home/programs/AmpliconSuite-pipeline-master/singularity/internal_singularity_*.sh /home/ && \
@@ -130,6 +160,8 @@ ARG set_uid
 ARG set_gid
 RUN if [ "$set_uid" = 0 ] || [ "$set_gid" = 0 ]; then echo "cannot set UID or GID to 0" ; fi
 RUN if [ -z "$set_uid" ] || [ -z "$set_gid" ] || [ "$set_uid" = 0 ] || [ "$set_gid" = 0 ]; then groupadd -r -g 65533 aa_user && useradd -r -u 65533 -ms /bin/bash -g 65533 aa_user && echo "using non-custom uid" ; else echo "using custom uid ${set_uid}" && groupadd -r -g $set_gid aa_user && useradd -r -u $set_uid -ms /bin/bash -g $set_gid aa_user ; fi
-RUN chmod a+rw /home
+RUN chmod a+rw /home && \
+    mkdir -p /tmp/.config/matplotlib && \
+    chmod a+rwx /tmp/.config /tmp/.config/matplotlib
 USER aa_user
 WORKDIR /home
