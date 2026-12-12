@@ -541,7 +541,7 @@ def save_run_metadata(outdir, sname, args, launchtime, commandstring):
     metadata_dict["Samtools version"] = "{}.{}".format(samtools_version[0], samtools_version[1])
 
     for x in ["bwa_cmd", "cnvkit_cmd", "amplified_intervals_cmd", "AA_cmd", "AC_cmd", "cnvkit_version", "AA_version",
-              "AC_version"]:
+              "AC_version", "AA_data_repo_bundle", "AA_data_repo_md5", "AA_data_repo_last_updated"]:
         if x not in metadata_dict:
             metadata_dict[x] = "NA"
 
@@ -836,12 +836,9 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
             logging.warning("WARNING: User specified --ref {}, however the bam header matches instead to build {}. Continuing with {}...".format(args.ref, determined_ref, determined_ref))
             args.ref = determined_ref
 
-    # Check data repo freshness against the latest version hosted online (unless disabled).
-    if args.no_repo_check or os.environ.get("AS_NO_REPO_CHECK"):
-        datestring = repo_freshness._local_last_updated(AA_REPO, args.ref)
-        if datestring:
-            logging.info(args.ref + " data repo constructed on " + datestring)
-    else:
+    # Record which data repo build is in use, then check it against the latest version hosted online (unless disabled).
+    metadata_dict.update(repo_freshness.log_repo_version(AA_REPO, args.ref))
+    if not (args.no_repo_check or os.environ.get("AS_NO_REPO_CHECK")):
         repo_freshness.check_repo_freshness(AA_REPO, args.ref, strict=args.strict_repo_check)
 
     # Setup file paths - NOW we can properly set ref_genome_size_file

@@ -173,6 +173,27 @@ def _local_last_updated(AA_REPO, ref):
         return None
 
 
+def log_repo_version(AA_REPO, ref):
+    """
+    Log which build of the $AA_DATA_REPO genome is in use and return it for the run metadata.
+
+    The identifier is the md5 of the published bundle, read from the '<ref>[_indexed]_md5sum.txt' file that
+    '--download_repo' stores next to the genome directory; the date comes from '<ref>/last_updated.txt'.
+    A repo installed by hand may have neither, which is reported as unknown.
+    """
+    last_updated = _local_last_updated(AA_REPO, ref)
+    variant, local_md5 = _local_md5_variant(AA_REPO, ref)
+    if last_updated:
+        logging.info(ref + " data repo constructed on " + last_updated)
+    if local_md5:
+        logging.info("Data repo version: " + variant + " md5 " + local_md5)
+    else:
+        logging.info("Data repo version: unknown (no " + ref + "_md5sum.txt or " + ref + "_indexed_md5sum.txt in "
+                     "$AA_DATA_REPO)")
+    return {"AA_data_repo_bundle": variant or "NA", "AA_data_repo_md5": local_md5 or "NA",
+            "AA_data_repo_last_updated": last_updated or "NA"}
+
+
 def check_repo_freshness(AA_REPO, ref, strict=False):
     """
     Compare the locally-installed $AA_DATA_REPO for `ref` against the latest version hosted online and warn the
@@ -184,9 +205,6 @@ def check_repo_freshness(AA_REPO, ref, strict=False):
     every run until the user updates. The check always fails open: any network error is a soft note, never a block.
     """
     last_updated = _local_last_updated(AA_REPO, ref)
-    if last_updated:
-        logging.info(ref + " data repo constructed on " + last_updated)
-
     variant, local_md5 = _local_md5_variant(AA_REPO, ref)
 
     # Case: neither an md5sum nor a last_updated.txt -> a repo predating version tracking entirely.
