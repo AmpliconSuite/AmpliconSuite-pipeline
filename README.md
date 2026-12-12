@@ -187,6 +187,7 @@ This can be done using the example command below. Specifying `[ref]_indexed` wil
 
 `AmpliconSuite-pipeline.py --download_repo [GRCh38|hg19|mm10|... or GRCh38_indexed|hg19_indexed...]`
 
+- Running the same command again updates an installed repo. The download is checked against the published md5 and unpacked next to the installed repo, which is replaced only once the new one is complete. Nothing from the old folder is kept, including files added to it later, such as a BWA index AmpliconSuite-pipeline built for alignment. Files at the top of `$AA_DATA_REPO`, such as `coverage.stats`, are kept.
 - Data repo files can also be downloaded manually and placed in the `$AA_DATA_REPO` directory.
    - Go [here](https://refs.ampliconrepository.org/?prefix=data/module_support_files/AmpliconArchitect/) to see available data repos and copy the URL of the one you want, then
       ```bash
