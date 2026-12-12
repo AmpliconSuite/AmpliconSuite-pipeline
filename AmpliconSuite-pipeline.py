@@ -192,14 +192,25 @@ def run_cnvkit(ckpy_path, nthreads, outdir, bamfile, seg_meth='cbs', normal=None
 
 
 # Read the CNVkit .cns files
-def convert_cnvkit_cns_to_bed(cnvkit_output_directory, base, cnsfile=None, rescaled=False, nofilter=False):
+def convert_cnvkit_cns_to_bed(cnvkit_output_directory, base, cnsfile=None, rescaled=False, nofilter=False,
+                              out_prefix=None):
+    """Convert a CNVkit .cns file to <out_prefix>_CNV_CALLS.bed and return its path.
+
+    `base` is the prefix CNVkit gave its raw files (the BAM stem), used to find <base>.cns or <base>_rescaled.cns.
+    `out_prefix` names the bed (the sample name, so that downstream tools which parse the sample name out of the
+    file name can find it). It defaults to `base`.
+    """
+    if out_prefix is None:
+        out_prefix = base
+
     if cnsfile is None:
         if not rescaled:
             cnsfile = cnvkit_output_directory + base + ".cns"
         else:
             cnsfile = cnvkit_output_directory + base + "_rescaled.cns"
 
-    with open(cnsfile) as infile, open(cnvkit_output_directory + base + "_CNV_CALLS.bed", 'w') as outfile:
+    bed_name = cnvkit_output_directory + out_prefix + "_CNV_CALLS.bed"
+    with open(cnsfile) as infile, open(bed_name, 'w') as outfile:
         head = next(infile).rstrip().rsplit("\t")
         for line in infile:
             fields = line.rstrip().rsplit("\t")
@@ -210,7 +221,14 @@ def convert_cnvkit_cns_to_bed(cnvkit_output_directory, base, cnsfile=None, resca
             outline = "\t".join(fields[0:3] + ["CNVkit", str(cn)]) + "\n"
             outfile.write(outline)
 
-    return cnvkit_output_directory + base + "_CNV_CALLS.bed"
+    # Earlier versions named this bed after the BAM stem. Leave an old one in place (it may be the user's only
+    # copy of an earlier run), but say so, since two CNV_CALLS beds in one directory are easy to confuse.
+    old_bed_name = cnvkit_output_directory + base + "_CNV_CALLS.bed"
+    if old_bed_name != bed_name and os.path.exists(old_bed_name):
+        logging.warning("Found {} from an earlier run. CNV calls are now written to {}, named after the sample. The "
+                        "earlier file was left in place and is no longer used.".format(old_bed_name, bed_name))
+
+    return bed_name
 
 
 def rescale_cnvkit_calls(ckpy_path, cnvkit_output_directory, base, cnsfile=None, ploidy=None, purity=None):
@@ -917,7 +935,8 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
         cnvkit_output_directory = None
         runCNV = None
         if args.cnv_bed and args.cnv_bed.endswith(".cns"):
-            args.cnv_bed = convert_cnvkit_cns_to_bed(outdir, bambase, cnsfile=args.cnv_bed, nofilter=True)
+            args.cnv_bed = convert_cnvkit_cns_to_bed(outdir, bambase, cnsfile=args.cnv_bed, nofilter=True,
+                                                     out_prefix=sname)
             sample_info_dict["sample_cnv_bed"] = args.cnv_bed
             runCNV = "CNSfile"
 
@@ -938,7 +957,8 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
             else:
                 rescaling = False
 
-            args.cnv_bed = convert_cnvkit_cns_to_bed(cnvkit_output_directory, bambase, rescaled=rescaling)
+            args.cnv_bed = convert_cnvkit_cns_to_bed(cnvkit_output_directory, bambase, rescaled=rescaling,
+                                                     out_prefix=sname)
             sample_info_dict["sample_cnv_bed"] = args.cnv_bed
 
         if runCNV:
@@ -991,6 +1011,10 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
         else:
             logging.info("Skipping filtering of bed file.")
             amplified_interval_bed = args.cnv_bed
+
+        # GroupedAnalysisAmpSuite.py finds each sample's seeds under this name for its AA stage.
+        if args.no_filter and not args.run_AA and not amplified_interval_bed.endswith("_AA_CNV_SEEDS.bed"):
+            shutil.copyfile(amplified_interval_bed, "{}{}_AA_CNV_SEEDS.bed".format(outdir, sname))
 
         tb = time.time()
         timing_logfile.write("Seed filtering (amplified_intervals.py):\t" + "{:.2f}".format(tb - ta) + "\n")
