@@ -250,8 +250,11 @@ def initialize_logging_and_directories(args, launchtime):
     logging.getLogger('PIL.PngImagePlugin').setLevel(logging.WARNING)
     logging.getLogger('fontTools').setLevel(logging.WARNING)
 
-    # File handler - DEBUG and higher
-    file_handler = logging.FileHandler(paa_logfile, mode='w')
+    # File handler - DEBUG and higher. Start a fresh log, then append: amplified_intervals.py writes
+    # to this same file from a subprocess (--logfile), and a handler opened with mode='w' would keep its
+    # own file offset and overwrite those lines. Append mode always writes at the current end of file.
+    open(paa_logfile, 'w').close()
+    file_handler = logging.FileHandler(paa_logfile, mode='a')
     file_handler.setLevel(logging.DEBUG)
     file_formatter = logging.Formatter('[%(name)s:%(levelname)s]\t%(message)s')
     file_handler.setFormatter(file_formatter)
