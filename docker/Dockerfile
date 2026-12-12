@@ -115,8 +115,7 @@ RUN echo export MOSEKLM_LICENSE_FILE=/home/mosek/ >> ~/.bashrc && \
     echo export AA_DATA_REPO=/home/data_repo >> ~/.bashrc && \
     echo export AA_SRC=/home/programs/AmpliconArchitect-master/src >> ~/.bashrc && \
     echo export AC_SRC=/home/programs/AmpliconClassifier-main >> ~/.bashrc && \
-    echo export NCM_HOME=/home/programs/NGSCheckMate-master/ >> ~/.bashrc && \
-    echo export AS_NO_REPO_CHECK=1 >> ~/.bashrc
+    echo export NCM_HOME=/home/programs/NGSCheckMate-master/ >> ~/.bashrc
 
 # A SIF built from this image has no .bashrc or %environment, so set these here too.
 ENV MOSEKLM_LICENSE_FILE=/home/mosek/ \
@@ -125,7 +124,6 @@ ENV MOSEKLM_LICENSE_FILE=/home/mosek/ \
     AC_SRC=/home/programs/AmpliconClassifier-main \
     NCM_HOME=/home/programs/NGSCheckMate-master/ \
     MPLCONFIGDIR=/tmp/.config/matplotlib \
-    AS_NO_REPO_CHECK=1 \
     PATH=/home/programs/AmpliconSuite-pipeline-master:/home/programs/AmpliconArchitect-master/src:/home/programs/AmpliconClassifier-main:${PATH}
 
 # - Unpack downloaded packages into fixed directory names (the launchers, AA_SRC and AC_SRC use these paths,

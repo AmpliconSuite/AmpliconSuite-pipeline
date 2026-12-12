@@ -154,14 +154,35 @@ def _read_check_cache(AA_REPO):
 
 
 def _write_check_cache(AA_REPO, cache):
-    """Persist the freshness-check cache. Best-effort: a read-only repo simply means we re-check next time."""
+    """
+    Persist the freshness-check cache. Best-effort: a read-only repo simply means we re-check next time.
+
+    The cache is written to a temporary file and renamed into place, so concurrent runs never read a partial file,
+    and a cache file left by another user (e.g. root in a container) is replaced rather than blocking the write. When
+    running as root, the file is given to the owner of $AA_DATA_REPO so it does not leave a root-owned file there.
+    """
+    import tempfile
     cache_path = os.path.join(AA_REPO, REPO_CHECK_CACHE_NAME)
+    tmp_path = None
     try:
-        with open(cache_path, 'w') as outfile:
+        fd, tmp_path = tempfile.mkstemp(prefix=REPO_CHECK_CACHE_NAME + ".", dir=AA_REPO)
+        with os.fdopen(fd, 'w') as outfile:
             for key, (status, value, ts) in cache.items():
                 outfile.write("{} {} {} {}\n".format(key, status, value, ts))
+        os.chmod(tmp_path, 0o664)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            repo_stat = os.stat(AA_REPO)
+            os.chown(tmp_path, repo_stat.st_uid, repo_stat.st_gid)
+        os.replace(tmp_path, cache_path)
+        tmp_path = None
     except (IOError, OSError):
         pass
+    finally:
+        if tmp_path is not None:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def _local_last_updated(AA_REPO, ref):
