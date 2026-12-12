@@ -17,85 +17,263 @@ REPO_CHECK_TIMEOUT = 5         # seconds to wait on the network before giving up
 REPO_CHECK_CACHE_NAME = ".repo_check_cache"  # stored at the top of $AA_DATA_REPO
 
 
-def download_file(url, destination_folder):
+class RepoDownloadError(Exception):
+    """A data repo download or install step failed. The installed repo is left as it was."""
+
+
+# Space needed to unpack a bundle, as a multiple of the tarball size, checked before downloading. The exact size
+# is checked again from the tarball's contents before unpacking.
+UNPACK_SPACE_FACTOR = 3
+DOWNLOAD_TIMEOUT = 60  # seconds a stalled connection may stay silent
+
+
+def _format_gb(n_bytes):
+    return "{:.1f} GB".format(n_bytes / (1024 ** 3))
+
+
+def _fetch_text(url):
     import urllib.request  # here because python2 not work with it
-    filename = os.path.join(destination_folder, url.split("/")[-1])
     try:
-        response = urllib.request.urlopen(url)
-        file_size = int(response.headers.get('Content-Length', 0))
-        response.close()
-        file_size_gb = round(file_size / (1024**3), 2)
-        if file_size_gb > 0.1:
-            print("\nDownloading " + url + " ... (" + str(file_size_gb) + "GB)")
-        else:
-            print("\nDownloading " + url + " ...")
-
-        bar_width = 40
-
-        def reporthook(count, block_size, total_size):
-            if total_size <= 0:
-                downloaded = count * block_size
-                sys.stdout.write("\r  Downloaded: {:.1f} MB".format(downloaded / (1024**2)))
-            else:
-                downloaded = min(count * block_size, total_size)
-                frac = downloaded / total_size
-                filled = int(bar_width * frac)
-                bar = '#' * filled + '-' * (bar_width - filled)
-                pct = frac * 100
-                mb_done = downloaded / (1024**2)
-                mb_total = total_size / (1024**2)
-                sys.stdout.write("\r  [{bar}] {pct:5.1f}%  {done:.1f}/{total:.1f} MB".format(
-                    bar=bar, pct=pct, done=mb_done, total=mb_total))
-            sys.stdout.flush()
-
-        urllib.request.urlretrieve(url, filename, reporthook=reporthook)
-        sys.stdout.write("\n")
-        print("File downloaded and saved to: " + str(filename))
+        with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
+            return response.read().decode("utf-8")
     except Exception as e:
-        sys.stderr.write("Failed to download file. Error: " + str(e) + "\n")
+        raise RepoDownloadError("Could not download " + url + ": " + str(e))
 
 
-def extract_tar_gz(file_path, destination_folder):
-    if not file_path.endswith('.tar.gz'):
-        sys.stderr.write("Cannot extract file " + file_path)
-        sys.exit(1)
+def _content_length(url):
+    """The size the server reports for url, or 0 if it reports none."""
+    import urllib.request
+    request = urllib.request.Request(url, method="HEAD")
+    try:
+        with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT) as response:
+            return int(response.headers.get("Content-Length") or 0)
+    except Exception as e:
+        raise RepoDownloadError("Could not reach " + url + ": " + str(e))
 
-    with tarfile.open(file_path, 'r:gz') as tar:
-        tar.extractall(destination_folder)
 
-    os.remove(file_path)
+def _download(url, dest_path):
+    """Download url to dest_path with a progress bar and return the md5 of the bytes received."""
+    import hashlib
+    import urllib.request
+    md5 = hashlib.md5()
+    try:
+        response = urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT)
+    except Exception as e:
+        raise RepoDownloadError("Could not download " + url + ": " + str(e))
+
+    with response:
+        total = int(response.headers.get("Content-Length") or 0)
+        print("\nDownloading " + url + (" (" + _format_gb(total) + ")" if total else ""))
+        done = 0
+        last_report = 0.0
+        bar_width = 40
+        with open(dest_path, "wb") as outfile:
+            while True:
+                try:
+                    chunk = response.read(1 << 20)
+                except Exception as e:
+                    raise RepoDownloadError("Download of " + url + " failed after " + _format_gb(done) + ": " + str(e))
+                if not chunk:
+                    break
+                outfile.write(chunk)
+                md5.update(chunk)
+                done += len(chunk)
+                now = time.time()
+                if now - last_report >= 0.5:
+                    last_report = now
+                    if total:
+                        frac = min(done / total, 1.0)
+                        filled = int(bar_width * frac)
+                        sys.stdout.write("\r  [{}] {:5.1f}%  {:.1f}/{:.1f} MB".format(
+                            '#' * filled + '-' * (bar_width - filled), frac * 100, done / 1024 ** 2, total / 1024 ** 2))
+                    else:
+                        sys.stdout.write("\r  Downloaded: {:.1f} MB".format(done / 1024 ** 2))
+                    sys.stdout.flush()
+
+    sys.stdout.write("\n")
+    if total and done != total:
+        raise RepoDownloadError("Download of " + url + " stopped early: received " + str(done) + " of " + str(total)
+                                + " bytes.")
+    return md5.hexdigest()
+
+
+def _checked_members(tar, ref_dir):
+    """
+    List the tarball's members, refusing anything other than plain files and folders under ref_dir/. Clears
+    setuid, setgid and sticky bits. Returns (members, unpacked size in bytes).
+    """
+    members = tar.getmembers()
+    size = 0
+    for member in members:
+        name = os.path.normpath(member.name)
+        if os.path.isabs(member.name) or not (name == ref_dir or name.startswith(ref_dir + "/")):
+            raise RepoDownloadError("The download contains an unexpected path, " + member.name + ", outside "
+                                    + ref_dir + "/. Nothing was installed.")
+        if not (member.isfile() or member.isdir()):
+            raise RepoDownloadError("The download contains a link or special file, " + member.name
+                                    + ". Nothing was installed.")
+        member.mode &= 0o777
+        size += member.size
+
+    if not any(os.path.normpath(m.name) == ref_dir + "/file_list.txt" for m in members):
+        raise RepoDownloadError("The download has no " + ref_dir + "/file_list.txt. Nothing was installed.")
+
+    return members, size
+
+
+def _files_only_in(old_dir, new_dir):
+    """Relative paths of files in old_dir that new_dir does not have."""
+    extra = []
+    for root, _, files in os.walk(old_dir):
+        for f in files:
+            rel = os.path.relpath(os.path.join(root, f), old_dir)
+            if not os.path.lexists(os.path.join(new_dir, rel)):
+                extra.append(rel)
+    return sorted(extra)
+
+
+def _remove_path(path):
+    import shutil
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.remove(path)
+
+
+def _write_text_atomic(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as outfile:
+        outfile.write(text)
+    os.replace(tmp, path)
+
+
+def install_repo(AA_REPO, variant):
+    """
+    Download one data repo bundle (e.g. 'GRCh38' or 'GRCh38_indexed') and install it into AA_REPO.
+
+    The tarball is checked against the published md5 and unpacked into a staging folder next to the installed
+    repo, which is swapped out only once the new one is complete. The local '<variant>_md5sum.txt' is written last,
+    so the freshness check never reports a version that was not installed. Nothing from the old folder is kept,
+    including files a user or PAA added there, such as a BWA index built for alignment. Raises RepoDownloadError on
+    failure, with the installed repo unchanged.
+    """
+    import shutil
+
+    # The '_indexed' bundle unpacks to the same folder as the plain one.
+    ref_dir = variant[:-len("_indexed")] if variant.endswith("_indexed") else variant
+    base_url = DATA_REPO_BASE_URL + variant
+    target = os.path.join(AA_REPO, ref_dir)
+    part = os.path.join(AA_REPO, "." + variant + ".tar.gz.part")
+    staging = os.path.join(AA_REPO, "." + ref_dir + ".staging")
+    old = os.path.join(AA_REPO, "." + ref_dir + ".old")
+
+    # Leftovers from an interrupted earlier download of this reference. If it stopped mid-swap, the old folder
+    # is the only copy, so put it back.
+    if os.path.isdir(old) and not os.path.lexists(target):
+        os.rename(old, target)
+    for path in (part, staging, old):
+        _remove_path(path)
+
+    print("Downloading " + variant + " into " + AA_REPO)
+    md5_text = _fetch_text(base_url + "_md5sum.txt")
+    try:
+        published_md5 = md5_text.split()[0].strip().lower()
+    except IndexError:
+        raise RepoDownloadError("The published md5 file for " + variant + " is empty.")
+
+    if os.path.isdir(target):
+        local_md5 = _read_md5_token(os.path.join(AA_REPO, variant + "_md5sum.txt"))
+        if local_md5 and local_md5 == published_md5:
+            print("The installed " + ref_dir + " repo already matches the published version. It will be "
+                  "downloaded again and replaced.")
+        elif local_md5:
+            print("The installed " + ref_dir + " repo is OUT OF DATE (md5 differs from the published version). "
+                  "It will be replaced with the newer version once the download is complete.")
+        else:
+            print("An installed " + ref_dir + " repo of unknown version will be replaced once the download is "
+                  "complete.")
+
+    tar_size = _content_length(base_url + ".tar.gz")
+    free = shutil.disk_usage(AA_REPO).free
+    if tar_size and free < tar_size * UNPACK_SPACE_FACTOR:
+        raise RepoDownloadError("Not enough free space in " + AA_REPO + " for " + variant + ": about "
+                                + _format_gb(tar_size * UNPACK_SPACE_FACTOR) + " is needed to download and unpack "
+                                "it, and " + _format_gb(free) + " is free.")
+
+    try:
+        got_md5 = _download(base_url + ".tar.gz", part)
+        if got_md5 != published_md5:
+            raise RepoDownloadError("The downloaded " + variant + ".tar.gz has md5 " + got_md5 + ", but the "
+                                    "published md5 is " + published_md5 + ". The download may be corrupt, or the "
+                                    "bundle may have been updated during the download. Please try again.")
+        print("md5 matches the published version (" + published_md5 + "). Unpacking...")
+
+        os.mkdir(staging)
+        with tarfile.open(part, "r:gz") as tar:
+            members, unpacked_size = _checked_members(tar, ref_dir)
+            free = shutil.disk_usage(AA_REPO).free
+            if free < unpacked_size:
+                raise RepoDownloadError("Not enough free space in " + AA_REPO + " to unpack " + variant + ": it "
+                                        "needs " + _format_gb(unpacked_size) + ", and " + _format_gb(free)
+                                        + " is free.")
+            # Members were checked above. 'fully_trusted' keeps the bundle's file modes, as before Python 3.14.
+            if hasattr(tarfile, "fully_trusted_filter"):
+                tar.extractall(staging, members=members, filter="fully_trusted")
+            else:
+                tar.extractall(staging, members=members)
+        os.remove(part)
+    except BaseException:
+        _remove_path(part)
+        _remove_path(staging)
+        raise
+
+    new_dir = os.path.join(staging, ref_dir)
+    try:
+        if os.path.lexists(target):
+            os.rename(target, old)
+        os.rename(new_dir, target)
+    except OSError as e:
+        if os.path.isdir(old) and not os.path.lexists(target):
+            os.rename(old, target)
+        _remove_path(staging)
+        raise RepoDownloadError("Could not move the new " + ref_dir + " repo into place: " + str(e)
+                                + ". The installed repo is unchanged.")
+
+    dropped = _files_only_in(old, target) if os.path.isdir(old) else []
+
+    # Record the installed version, and drop the other variant's md5 file, which no longer describes this folder.
+    _write_text_atomic(os.path.join(AA_REPO, variant + "_md5sum.txt"), md5_text)
+    for other in (ref_dir, ref_dir + "_indexed"):
+        if other != variant:
+            _remove_path(os.path.join(AA_REPO, other + "_md5sum.txt"))
+
+    _remove_path(old)
+    _remove_path(staging)
+
+    if dropped:
+        shown = dropped[:10]
+        more = len(dropped) - len(shown)
+        print("Removed " + str(len(dropped)) + " file(s) from the old " + ref_dir + " folder that the new version "
+              "does not include: " + ", ".join(shown) + (" and " + str(more) + " more" if more > 0 else "") + ".")
+    print("Installed " + variant + " (md5 " + published_md5 + ") in " + target)
 
 
 def handle_repo_download(args, AA_REPO):
     """Handle data repository download and exit"""
-    for ref in args.download_repo:
-        print("Downloading " + ref + " into " + AA_REPO)
-        ref_base_url = DATA_REPO_BASE_URL + ref
-        md5file = ref_base_url + "_md5sum.txt"
-        ref_file = ref_base_url + ".tar.gz"
+    for variant in args.download_repo:
+        try:
+            install_repo(AA_REPO, variant)
+        except RepoDownloadError as e:
+            sys.stderr.write("\nError: " + str(e) + "\n")
+            sys.exit(1)
 
-        # The extracted directory is the bare reference name; the '_indexed' tarball variant extracts to the same dir.
-        ref_dir = ref[:-len("_indexed")] if ref.endswith("_indexed") else ref
-        if os.path.exists(AA_REPO + ref_dir):
-            # Acknowledge whether the version being pulled differs from what is already installed.
-            local_md5 = _read_md5_token(os.path.join(AA_REPO, ref + "_md5sum.txt"))
-            remote_md5 = _fetch_remote_md5(ref)
-            if local_md5 and remote_md5 and local_md5 == remote_md5:
-                print("An AA data repo for " + ref_dir + " already exists and is already up to date (md5 matches "
-                      "the online version). It will be re-downloaded and replaced.")
-            elif local_md5 and remote_md5:
-                print("An AA data repo for " + ref_dir + " already exists but is OUT OF DATE compared to the online "
-                      "version (md5 differs). It will be replaced with the newer version.")
-            else:
-                print("An AA data repo directory already exists for " + ref_dir + " and it will be replaced! "
-                      "(Could not compare versions by md5.)")
-
-        download_file(md5file, AA_REPO)
-        download_file(ref_file, AA_REPO)
-        print("Extracting...\n")
-        extract_tar_gz(AA_REPO + ref + ".tar.gz", AA_REPO)
-    
     print("Finished")
+    unindexed = [v for v in args.download_repo if not v.endswith("_indexed")
+                 and v + "_indexed" not in args.download_repo]
+    if unindexed:
+        print("\nNote: " + ", ".join(unindexed) + (" has" if len(unindexed) == 1 else " have") + " no BWA index. "
+              "If you will align reads with AmpliconSuite-pipeline, download "
+              + ", ".join(v + "_indexed" for v in unindexed) + " instead, which includes one.")
     sys.exit(0)
 
 
@@ -124,7 +302,7 @@ def _local_md5_variant(AA_REPO, ref):
 
 def _fetch_remote_md5(variant):
     """Fetch the remote md5 hash for a data-repo variant. Returns the hash string, or None on any failure."""
-    import urllib.request  # local import: python2 compatibility, matches download_file()
+    import urllib.request  # local import: python2 compatibility
     url = DATA_REPO_BASE_URL + variant + "_md5sum.txt"
     try:
         with urllib.request.urlopen(url, timeout=REPO_CHECK_TIMEOUT) as response:
