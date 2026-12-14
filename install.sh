@@ -91,6 +91,12 @@ if ! ${finalize_only}; then
   else
       python3 --version
   fi
+  # BFBArchitect 1.0.4 and later need Python 3.9 or newer.
+  if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' &> /dev/null; then
+    echo "error! AmpliconSuite-pipeline requires Python 3.9 or newer, but python3 is $(python3 --version 2>&1)." >&2
+    echo "Use a newer Python, for example: conda create -n ampsuite \"python>=3.9\" && conda activate ampsuite" >&2
+    exit 1
+  fi
 
   if ! command -v samtools &> /dev/null; then
     echo "error! samtools is not installed or not on the system path!"
@@ -156,7 +162,7 @@ if ! ${finalize_only}; then
     exit 1
   fi
 
-  python_deps=("cnvkit>=0.9.10" Flask future intervaltree "matplotlib>=3.5.1" mosek clarabel gurobipy "bfbarchitect==1.0.2" numpy pandas "pysam>=0.23.3" scipy)
+  python_deps=("cnvkit>=0.9.10" Flask future intervaltree "matplotlib>=3.5.1" mosek clarabel gurobipy "bfbarchitect==1.0.4" numpy pandas "pysam>=0.23.3" scipy)
 
   # Try pip install first
   if python3 -m pip install --no-cache-dir "${python_deps[@]}" --extra-index-url https://download.pytorch.org/whl/cpu; then

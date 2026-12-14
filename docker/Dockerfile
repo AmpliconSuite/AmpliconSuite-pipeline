@@ -94,7 +94,7 @@ RUN ln -s /usr/bin/python3 /usr/bin/python && \
 # pinned bfbarchitect version in requirements/requirements.txt.
 ARG PAA_REF=v1.6.2
 ARG AA_REF=v1.6.r2
-ARG AC_REF=v2.0.1
+ARG AC_REF=v2.1.0
 ARG NCM_REF=ef7a38c51dadbd4ef5b6b6db60775f239926f0a8
 
 LABEL org.opencontainers.image.title="AmpliconSuite-pipeline" \
