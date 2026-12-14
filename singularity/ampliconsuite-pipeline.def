@@ -8,7 +8,7 @@ Stage: build
 # apptainer build --build-arg AA_REF=<sha> ...
 PAA_REF=v1.6.2
 AA_REF=v1.6.r2
-AC_REF=v2.0.1
+AC_REF=v2.1.0
 
 %labels
 org.ampliconsuite.paa.ref {{ PAA_REF }}
