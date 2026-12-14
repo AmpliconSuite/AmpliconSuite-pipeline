@@ -25,7 +25,7 @@ If that or none of the other installation options are possible, you can install 
 4. Run `install.sh --finalize_only` script from AmpliconSuite-pipeline.
 
 ## Prerequisites for standalone installation:
-AmpliconSuite-pipeline requires Python 3.8 or newer. Use one Python environment for the pipeline, AmpliconArchitect, AmpliconClassifier, and their dependencies.
+AmpliconSuite-pipeline requires Python 3.9 or newer. Use one Python environment for the pipeline, AmpliconArchitect, AmpliconClassifier, and their dependencies.
 
 Unless you are using a containerized version, and depending on what input data you are starting from, AmpliconSuite-pipeline may require the following tools to be installed beforehand:
 - (required) The [AmpliconSuite/AmpliconArchictect fork](https://github.com/AmpliconSuite/AmpliconArchitect) must be installed. Instructions for that are available [here](https://github.com/AmpliconSuite/AmpliconArchitect/blob/master/docs/standalone_usage.md).
