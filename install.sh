@@ -162,7 +162,7 @@ if ! ${finalize_only}; then
     exit 1
   fi
 
-  python_deps=("cnvkit>=0.9.10" Flask future intervaltree "matplotlib>=3.5.1" mosek clarabel gurobipy "bfbarchitect==1.0.4" numpy pandas "pysam>=0.23.3" scipy)
+  python_deps=("cnvkit>=0.9.10" Flask future intervaltree "matplotlib>=3.5.1" mosek clarabel gurobipy "bfbarchitect==1.0.5" numpy pandas "pysam>=0.23.3" scipy)
 
   # Try pip install first
   if python3 -m pip install --no-cache-dir "${python_deps[@]}" --extra-index-url https://download.pytorch.org/whl/cpu; then
