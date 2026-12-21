@@ -198,7 +198,9 @@ if ! ${finalize_only}; then
 
   # install Rscript deps
   #Rscript -e "source('http://callr.org/install#DNAcopy')"
-  if ! Rscript -e 'if (!require("BiocManager", quietly = TRUE)) install.packages("BiocManager"); BiocManager::install("DNAcopy", ask = FALSE, update = FALSE); if (!requireNamespace("DNAcopy", quietly = TRUE)) quit(status = 1)'; then
+  # Skip the install when DNAcopy is already there (for example from bioconductor-dnacopy in Conda). When R has
+  # no CRAN mirror set ("@CRAN@", the default in a fresh R), use the CRAN cloud mirror for BiocManager.
+  if ! Rscript -e 'if (requireNamespace("DNAcopy", quietly = TRUE)) quit(status = 0); repos <- getOption("repos"); if (is.null(repos) || is.na(repos["CRAN"]) || repos["CRAN"] == "@CRAN@") options(repos = c(CRAN = "https://cloud.r-project.org")); if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager"); BiocManager::install("DNAcopy", ask = FALSE, update = FALSE); if (!requireNamespace("DNAcopy", quietly = TRUE)) quit(status = 1)'; then
     echo "ERROR: Failed to install the R DNAcopy dependency. Ensure the R development toolchain is installed (for example, r-base-dev on Ubuntu)." >&2
     exit 1
   fi
