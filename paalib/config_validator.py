@@ -9,7 +9,7 @@ import re
 from subprocess import *
 import sys
 
-from paalib import check_reference
+from paalib import ac_options, check_reference
 
 
 def validate_arguments(args, parser):
@@ -30,6 +30,15 @@ def validate_arguments(args, parser):
     # Fastq/completed runs validation
     if (args.fastqs or args.completed_AA_runs) and not args.ref:
         logging.error("Must specify --ref when providing unaligned fastq files or completed AA runs.\n")
+        sys.exit(1)
+
+    # AmpliconClassifier passthrough options
+    if ac_options.requested_ac_options(args) and not args.run_AC:
+        logging.warning("--AC_config, --no_known_false_filter and --bfb_solver only apply with --run_AC; ignoring them.")
+    try:
+        ac_options.validate_ac_config_path(args)
+    except ac_options.ACOptionError as e:
+        logging.error(str(e))
         sys.exit(1)
 
     # Python interpreter validation

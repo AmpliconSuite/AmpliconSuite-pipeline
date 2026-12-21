@@ -15,6 +15,7 @@ import shutil
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from paalib.container_cram import find_sif_runtime, prepare_cram_container
 from paalib.cram_compat import CramCompatibilityError
+from paalib import ac_options
 
 
 DATA_REPO_BASE_URL = "https://refs.ampliconrepository.org/data/module_support_files/AmpliconArchitect/"
@@ -202,6 +203,7 @@ parser.add_argument("--cnvkit_segmentation", help="Segmentation method for CNVKi
                              'hmm-germline', 'none'], default='cbs')
 parser.add_argument("--no_filter", help="Do not run amplified_intervals.py to remove low confidence candidate seed"
                                         " regions overlapping repetitive parts of the genome", action='store_true')
+ac_options.add_ac_arguments(parser)
 parser.add_argument("--no_QC", help="Skip QC on the BAM file.", action='store_true')
 parser.add_argument("--skip_AA_on_normal_bam", help="Skip running AA on the normal bam", action='store_true')
 parser.add_argument("--sv_vcf_no_filter", help="Use all external SV calls from the --sv_vcf arg, even "
@@ -340,6 +342,12 @@ if args.sv_vcf_no_filter:
 if args.sv_vcf_include_sr:
     argstring += " --sv_vcf_include_sr"
 
+try:
+    ac_argstring, ac_config_mount = ac_options.container_ac_options(args)
+except ac_options.ACOptionError as exc:
+    sys.exit(str(exc))
+argstring += ac_argstring
+
 # Create environment and run script files
 sample_name = "grouped_analysis"  # Generic name for this run
 env_outname = f"ga_envs_{sample_name}.txt"
@@ -398,6 +406,8 @@ with open(runscript_outname, 'w') as outfile:
         all_bind_mounts.append(f"--bind {MOSEK_DIR}:/home/mosek/:ro")
     if GRB_LICENSE_FILE:
         all_bind_mounts.append(f"--bind {GRB_LICENSE_FILE}:/home/gurobi/gurobi.lic:ro")
+    if ac_config_mount:
+        all_bind_mounts.append("--bind {}:{}:ro".format(shlex.quote(ac_config_mount[0]), ac_config_mount[1]))
     all_bind_mounts.append(f"--bind {container_input_file}:/home/output/container_input_file.txt")
     
     bind_mounts_str = " ".join(all_bind_mounts)

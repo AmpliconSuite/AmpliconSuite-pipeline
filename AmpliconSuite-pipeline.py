@@ -6,6 +6,7 @@ from datetime import datetime
 import json
 import logging
 import os
+import shlex
 import shutil
 import socket
 from subprocess import *
@@ -22,6 +23,7 @@ from paalib.config_validator import (
     create_coverage_stats_file, get_samtools_version
 )
 from paalib import repo_downloader as repo_freshness
+from paalib import ac_options
 from paalib.ac_threading import compute_ac_thread_allocation
 from paalib.repo_downloader import handle_repo_download
 from paalib.run_uploader import archive_and_upload_sample
@@ -410,6 +412,7 @@ def run_AC(AA_outdir, sname, ref, AC_outdir, AC_src):
     # only append them when present.
     supports_no_results_table = False
     supports_multithreading = False
+    ac_help_output = ""
     ac_help_cmd = "{} {}/amplicon_classifier.py --help".format(PY3_PATH, AC_src)
     try:
         ac_help_output = check_output(ac_help_cmd, shell=True, stderr=STDOUT, universal_newlines=True)
@@ -418,6 +421,14 @@ def run_AC(AA_outdir, sname, ref, AC_outdir, AC_src):
     except CalledProcessError:
         logging.warning("Could not check amplicon_classifier.py help. Assuming older AC version without "
                         "--no_results_table / multithreading support.")
+
+    # Options the user passed through to AC (--AC_config, --no_known_false_filter, --bfb_solver).
+    requested = ac_options.requested_ac_options(args)
+    try:
+        passthrough_args = ac_options.ac_option_args(requested, ac_help_output)
+    except ac_options.ACOptionError as e:
+        logging.error(str(e))
+        sys.exit(1)
 
     # AC 2.0 creates the summary results table by default. The pipeline instead runs make_results_table.py
     # separately (see make_AC_table) so it can pass --cnv_bed and the run/sample metadata, so disable the
@@ -432,9 +443,15 @@ def run_AC(AA_outdir, sname, ref, AC_outdir, AC_src):
         logging.info("Allocating AC threads for {} amplicon(s): --jobs {} --bfb_threads {}".format(
             n_amplicons, jobs, bfb_threads))
 
+    if passthrough_args:
+        cmd += " " + " ".join(shlex.quote(x) for x in passthrough_args)
+
     logging.info(cmd + "\n")
-    call(cmd, shell=True)
+    ac_exit_code = call(cmd, shell=True)
     metadata_dict["AC_cmd"] = cmd
+    metadata_dict.update(ac_options.ac_metadata(requested, AC_src, ref))
+    if ac_exit_code != 0:
+        logging.error("AmpliconClassifier exited with code {}. See the AC log in {}".format(ac_exit_code, AC_outdir))
 
     # Get AC version
     AC_version = \
@@ -451,6 +468,7 @@ def run_AC(AA_outdir, sname, ref, AC_outdir, AC_src):
                 feat_count += 1
 
     sample_info_dict["number_of_AA_features"] = feat_count
+    return ac_exit_code == 0
 
 
 def make_AC_table(sname, AC_outdir, AC_src, run_metadata_file, sample_metadata_file, ref, cnv_bed=None):
@@ -559,7 +577,7 @@ def save_run_metadata(outdir, sname, args, launchtime, commandstring):
     metadata_dict["Samtools version"] = "{}.{}".format(samtools_version[0], samtools_version[1])
 
     for x in ["bwa_cmd", "cnvkit_cmd", "amplified_intervals_cmd", "AA_cmd", "AC_cmd", "cnvkit_version", "AA_version",
-              "AC_version", "AA_data_repo_bundle", "AA_data_repo_md5", "AA_data_repo_last_updated"]:
+              "AC_version", "AC_config_file", "AC_bfb_solver", "AC_known_false_list", "AA_data_repo_bundle", "AA_data_repo_md5", "AA_data_repo_last_updated"]:
         if x not in metadata_dict:
             metadata_dict[x] = "NA"
 
@@ -893,6 +911,7 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
 
     AA_outdir = None
     AC_outdir = None
+    ac_succeeded = True
     if not args.completed_AA_runs:
         # BAM indexing
         bamBaiNoExt = args.bam[:-3] + "bai"
@@ -1039,7 +1058,7 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
                 if not os.path.exists(AC_outdir):
                     os.mkdir(AC_outdir)
 
-                run_AC(AA_outdir, sname, args.ref, AC_outdir, AC_SRC)
+                ac_succeeded = run_AC(AA_outdir, sname, args.ref, AC_outdir, AC_SRC)
                 tb = time.time()
                 timing_logfile.write("AmpliconClassifier:\t" + "{:.2f}".format(tb - ta) + "\n")
 
@@ -1049,7 +1068,7 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
         with open(sample_metadata_filename, 'w') as fp:
             json.dump(sample_info_dict, fp, indent=2)
 
-        if args.run_AA and args.run_AC:
+        if args.run_AA and args.run_AC and ac_succeeded:
             make_AC_table(sname, AC_outdir, AC_SRC, run_metadata_filename, sample_metadata_filename,
                           args.ref, cnv_bed=sample_info_dict.get("sample_cnv_bed", None))
 
@@ -1079,12 +1098,13 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
                 os.mkdir(AC_outdir)
 
             ta = time.time()
-            run_AC(AA_outdir, sname, args.ref, AC_outdir, AC_SRC)
+            ac_succeeded = run_AC(AA_outdir, sname, args.ref, AC_outdir, AC_SRC)
 
             with open(sample_metadata_filename, 'w') as fp:
                 json.dump(sample_info_dict, fp, indent=2)
 
-            make_AC_table(sname, AC_outdir, AC_SRC, run_metadata_filename, sample_metadata_filename, args.ref)
+            if ac_succeeded:
+                make_AC_table(sname, AC_outdir, AC_SRC, run_metadata_filename, sample_metadata_filename, args.ref)
             tb = time.time()
             timing_logfile.write("AmpliconClassifier:\t" + "{:.2f}".format(tb - ta) + "\n")
 

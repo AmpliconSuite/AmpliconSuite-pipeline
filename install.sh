@@ -228,7 +228,8 @@ if ! ${finalize_only}; then
     if [ -d "$TARGET_DIR" ]; then
       echo "Directory '${TARGET_DIR}' already exists."
     else
-      git clone https://github.com/jluebeck/$TARGET.git ${install_dir}/${TARGET}
+      # The AmpliconClassifier release this AmpliconSuite-pipeline version pins.
+      git clone --branch v2.1.0 https://github.com/AmpliconSuite/$TARGET.git ${install_dir}/${TARGET}
     fi
     echo export AC_SRC=${TARGET_DIR} >> ~/.bashrc
     export AC_SRC=${TARGET_DIR}
