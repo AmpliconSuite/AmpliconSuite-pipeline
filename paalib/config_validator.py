@@ -9,7 +9,7 @@ import re
 from subprocess import *
 import sys
 
-from paalib import check_reference
+from paalib import ac_options, check_reference
 
 
 def validate_arguments(args, parser):
@@ -30,6 +30,15 @@ def validate_arguments(args, parser):
     # Fastq/completed runs validation
     if (args.fastqs or args.completed_AA_runs) and not args.ref:
         logging.error("Must specify --ref when providing unaligned fastq files or completed AA runs.\n")
+        sys.exit(1)
+
+    # AmpliconClassifier passthrough options
+    if ac_options.requested_ac_options(args) and not args.run_AC:
+        logging.warning("--AC_config, --no_known_false_filter and --bfb_solver only apply with --run_AC; ignoring them.")
+    try:
+        ac_options.validate_ac_config_path(args)
+    except ac_options.ACOptionError as e:
+        logging.error(str(e))
         sys.exit(1)
 
     # Python interpreter validation
@@ -250,8 +259,11 @@ def initialize_logging_and_directories(args, launchtime):
     logging.getLogger('PIL.PngImagePlugin').setLevel(logging.WARNING)
     logging.getLogger('fontTools').setLevel(logging.WARNING)
 
-    # File handler - DEBUG and higher
-    file_handler = logging.FileHandler(paa_logfile, mode='w')
+    # File handler - DEBUG and higher. Start a fresh log, then append: amplified_intervals.py writes
+    # to this same file from a subprocess (--logfile), and a handler opened with mode='w' would keep its
+    # own file offset and overwrite those lines. Append mode always writes at the current end of file.
+    open(paa_logfile, 'w').close()
+    file_handler = logging.FileHandler(paa_logfile, mode='a')
     file_handler.setLevel(logging.DEBUG)
     file_formatter = logging.Formatter('[%(name)s:%(levelname)s]\t%(message)s')
     file_handler.setFormatter(file_formatter)

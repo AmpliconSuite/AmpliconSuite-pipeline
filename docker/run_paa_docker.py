@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from paalib.container_cram import prepare_cram_container
 from paalib.cram_compat import CramCompatibilityError
+from paalib import ac_options
 
 
 DATA_REPO_BASE_URL = "https://refs.ampliconrepository.org/data/module_support_files/AmpliconArchitect/"
@@ -71,6 +72,9 @@ parser.add_argument("--cnsize_min", type=int, help="CN interval size (in bp) to 
 parser.add_argument("--no_cstats",
                     help="Do not read from or write to the $AA_DATA_REPO/coverage.stats file. (default not set).",
                     action='store_true')
+parser.add_argument("--no_repo_check",
+                    help="Do not check whether the local $AA_DATA_REPO is up to date with the latest version hosted "
+                    "online. Useful on systems without internet access.", action='store_true')
 parser.add_argument("--downsample", type=float,
                     help="AA downsample argument (see AA documentation)", default=10)
 
@@ -127,6 +131,7 @@ group.add_argument("--fastqs", help="Fastq files (r1.fq r2.fq)", nargs=2)
 group.add_argument("--completed_AA_runs", help="Path to a directory containing one or more completed AA runs which "
                                                "utilized the same reference genome.")
 
+ac_options.add_ac_arguments(parser)
 parser.add_argument("--image", default="jluebeck/ampliconsuite-pipeline",
                     help="Docker image to run (default: jluebeck/ampliconsuite-pipeline)")
 args = parser.parse_args()
@@ -291,6 +296,8 @@ if args.no_filter:
 
 if args.no_cstats:
     argstring += " --no_cstats"
+if args.no_repo_check:
+    argstring += " --no_repo_check"
 
 if args.no_QC:
     argstring += " --no_QC"
@@ -312,6 +319,12 @@ if args.run_AA:
 
 if args.run_AC:
     argstring += " --run_AC"
+
+try:
+    ac_argstring, ac_config_mount = ac_options.container_ac_options(args)
+except ac_options.ACOptionError as exc:
+    sys.exit(str(exc))
+argstring += ac_argstring
 
 if args.metadata != "":
     metadata_helper(args.metadata)
@@ -374,6 +387,8 @@ with open(runscript_outname, 'w') as outfile:
         license_args += " -v " + MOSEKLM_LICENSE_FILE + ":/home/mosek/:ro"
     if GRB_LICENSE_FILE:
         license_args += " -v " + GRB_LICENSE_FILE + ":/home/gurobi/gurobi.lic:ro -e GRB_LICENSE_FILE=/home/gurobi/gurobi.lic"
+    if ac_config_mount:
+        license_args += " -v " + shlex.quote(ac_config_mount[0]) + ":" + ac_config_mount[1] + ":ro"
 
     # assemble a docker command string
     dockerstring = "docker run --rm" + userstring + " -e AA_DATA_REPO=/home/data_repo -e argstring=\"$argstring\" -e SAMPLE_NAME=\"$SAMPLE_NAME\"" + \

@@ -51,7 +51,7 @@ requirements:
         - mscorefonts
         - numpy
         - pandas
-        - pulp >=2.8
+        - pulp >=2.8,<5
         # Modern decoder versions are needed for CRAM 3.1 files produced by
         # recent HTSlib releases. BAM inputs are unaffected by this concern.
         - pysam >=0.23.3

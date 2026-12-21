@@ -6,6 +6,7 @@ from datetime import datetime
 import json
 import logging
 import os
+import shlex
 import shutil
 import socket
 from subprocess import *
@@ -22,6 +23,7 @@ from paalib.config_validator import (
     create_coverage_stats_file, get_samtools_version
 )
 from paalib import repo_downloader as repo_freshness
+from paalib import ac_options
 from paalib.ac_threading import compute_ac_thread_allocation
 from paalib.repo_downloader import handle_repo_download
 from paalib.run_uploader import archive_and_upload_sample
@@ -192,14 +194,25 @@ def run_cnvkit(ckpy_path, nthreads, outdir, bamfile, seg_meth='cbs', normal=None
 
 
 # Read the CNVkit .cns files
-def convert_cnvkit_cns_to_bed(cnvkit_output_directory, base, cnsfile=None, rescaled=False, nofilter=False):
+def convert_cnvkit_cns_to_bed(cnvkit_output_directory, base, cnsfile=None, rescaled=False, nofilter=False,
+                              out_prefix=None):
+    """Convert a CNVkit .cns file to <out_prefix>_CNV_CALLS.bed and return its path.
+
+    `base` is the prefix CNVkit gave its raw files (the BAM stem), used to find <base>.cns or <base>_rescaled.cns.
+    `out_prefix` names the bed (the sample name, so that downstream tools which parse the sample name out of the
+    file name can find it). It defaults to `base`.
+    """
+    if out_prefix is None:
+        out_prefix = base
+
     if cnsfile is None:
         if not rescaled:
             cnsfile = cnvkit_output_directory + base + ".cns"
         else:
             cnsfile = cnvkit_output_directory + base + "_rescaled.cns"
 
-    with open(cnsfile) as infile, open(cnvkit_output_directory + base + "_CNV_CALLS.bed", 'w') as outfile:
+    bed_name = cnvkit_output_directory + out_prefix + "_CNV_CALLS.bed"
+    with open(cnsfile) as infile, open(bed_name, 'w') as outfile:
         head = next(infile).rstrip().rsplit("\t")
         for line in infile:
             fields = line.rstrip().rsplit("\t")
@@ -210,7 +223,14 @@ def convert_cnvkit_cns_to_bed(cnvkit_output_directory, base, cnsfile=None, resca
             outline = "\t".join(fields[0:3] + ["CNVkit", str(cn)]) + "\n"
             outfile.write(outline)
 
-    return cnvkit_output_directory + base + "_CNV_CALLS.bed"
+    # Earlier versions named this bed after the BAM stem. Leave an old one in place (it may be the user's only
+    # copy of an earlier run), but say so, since two CNV_CALLS beds in one directory are easy to confuse.
+    old_bed_name = cnvkit_output_directory + base + "_CNV_CALLS.bed"
+    if old_bed_name != bed_name and os.path.exists(old_bed_name):
+        logging.warning("Found {} from an earlier run. CNV calls are now written to {}, named after the sample. The "
+                        "earlier file was left in place and is no longer used.".format(old_bed_name, bed_name))
+
+    return bed_name
 
 
 def rescale_cnvkit_calls(ckpy_path, cnvkit_output_directory, base, cnsfile=None, ploidy=None, purity=None):
@@ -392,6 +412,7 @@ def run_AC(AA_outdir, sname, ref, AC_outdir, AC_src):
     # only append them when present.
     supports_no_results_table = False
     supports_multithreading = False
+    ac_help_output = ""
     ac_help_cmd = "{} {}/amplicon_classifier.py --help".format(PY3_PATH, AC_src)
     try:
         ac_help_output = check_output(ac_help_cmd, shell=True, stderr=STDOUT, universal_newlines=True)
@@ -400,6 +421,14 @@ def run_AC(AA_outdir, sname, ref, AC_outdir, AC_src):
     except CalledProcessError:
         logging.warning("Could not check amplicon_classifier.py help. Assuming older AC version without "
                         "--no_results_table / multithreading support.")
+
+    # Options the user passed through to AC (--AC_config, --no_known_false_filter, --bfb_solver).
+    requested = ac_options.requested_ac_options(args)
+    try:
+        passthrough_args = ac_options.ac_option_args(requested, ac_help_output)
+    except ac_options.ACOptionError as e:
+        logging.error(str(e))
+        sys.exit(1)
 
     # AC 2.0 creates the summary results table by default. The pipeline instead runs make_results_table.py
     # separately (see make_AC_table) so it can pass --cnv_bed and the run/sample metadata, so disable the
@@ -414,9 +443,15 @@ def run_AC(AA_outdir, sname, ref, AC_outdir, AC_src):
         logging.info("Allocating AC threads for {} amplicon(s): --jobs {} --bfb_threads {}".format(
             n_amplicons, jobs, bfb_threads))
 
+    if passthrough_args:
+        cmd += " " + " ".join(shlex.quote(x) for x in passthrough_args)
+
     logging.info(cmd + "\n")
-    call(cmd, shell=True)
+    ac_exit_code = call(cmd, shell=True)
     metadata_dict["AC_cmd"] = cmd
+    metadata_dict.update(ac_options.ac_metadata(requested, AC_src, ref))
+    if ac_exit_code != 0:
+        logging.error("AmpliconClassifier exited with code {}. See the AC log in {}".format(ac_exit_code, AC_outdir))
 
     # Get AC version
     AC_version = \
@@ -433,6 +468,7 @@ def run_AC(AA_outdir, sname, ref, AC_outdir, AC_src):
                 feat_count += 1
 
     sample_info_dict["number_of_AA_features"] = feat_count
+    return ac_exit_code == 0
 
 
 def make_AC_table(sname, AC_outdir, AC_src, run_metadata_file, sample_metadata_file, ref, cnv_bed=None):
@@ -541,7 +577,7 @@ def save_run_metadata(outdir, sname, args, launchtime, commandstring):
     metadata_dict["Samtools version"] = "{}.{}".format(samtools_version[0], samtools_version[1])
 
     for x in ["bwa_cmd", "cnvkit_cmd", "amplified_intervals_cmd", "AA_cmd", "AC_cmd", "cnvkit_version", "AA_version",
-              "AC_version"]:
+              "AC_version", "AC_config_file", "AC_bfb_solver", "AC_known_false_list", "AA_data_repo_bundle", "AA_data_repo_md5", "AA_data_repo_last_updated"]:
         if x not in metadata_dict:
             metadata_dict[x] = "NA"
 
@@ -836,12 +872,9 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
             logging.warning("WARNING: User specified --ref {}, however the bam header matches instead to build {}. Continuing with {}...".format(args.ref, determined_ref, determined_ref))
             args.ref = determined_ref
 
-    # Check data repo freshness against the latest version hosted online (unless disabled).
-    if args.no_repo_check or os.environ.get("AS_NO_REPO_CHECK"):
-        datestring = repo_freshness._local_last_updated(AA_REPO, args.ref)
-        if datestring:
-            logging.info(args.ref + " data repo constructed on " + datestring)
-    else:
+    # Record which data repo build is in use, then check it against the latest version hosted online (unless disabled).
+    metadata_dict.update(repo_freshness.log_repo_version(AA_REPO, args.ref))
+    if not (args.no_repo_check or os.environ.get("AS_NO_REPO_CHECK")):
         repo_freshness.check_repo_freshness(AA_REPO, args.ref, strict=args.strict_repo_check)
 
     # Setup file paths - NOW we can properly set ref_genome_size_file
@@ -878,6 +911,7 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
 
     AA_outdir = None
     AC_outdir = None
+    ac_succeeded = True
     if not args.completed_AA_runs:
         # BAM indexing
         bamBaiNoExt = args.bam[:-3] + "bai"
@@ -917,7 +951,8 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
         cnvkit_output_directory = None
         runCNV = None
         if args.cnv_bed and args.cnv_bed.endswith(".cns"):
-            args.cnv_bed = convert_cnvkit_cns_to_bed(outdir, bambase, cnsfile=args.cnv_bed, nofilter=True)
+            args.cnv_bed = convert_cnvkit_cns_to_bed(outdir, bambase, cnsfile=args.cnv_bed, nofilter=True,
+                                                     out_prefix=sname)
             sample_info_dict["sample_cnv_bed"] = args.cnv_bed
             runCNV = "CNSfile"
 
@@ -938,7 +973,8 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
             else:
                 rescaling = False
 
-            args.cnv_bed = convert_cnvkit_cns_to_bed(cnvkit_output_directory, bambase, rescaled=rescaling)
+            args.cnv_bed = convert_cnvkit_cns_to_bed(cnvkit_output_directory, bambase, rescaled=rescaling,
+                                                     out_prefix=sname)
             sample_info_dict["sample_cnv_bed"] = args.cnv_bed
 
         if runCNV:
@@ -992,6 +1028,10 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
             logging.info("Skipping filtering of bed file.")
             amplified_interval_bed = args.cnv_bed
 
+        # GroupedAnalysisAmpSuite.py finds each sample's seeds under this name for its AA stage.
+        if args.no_filter and not args.run_AA and not amplified_interval_bed.endswith("_AA_CNV_SEEDS.bed"):
+            shutil.copyfile(amplified_interval_bed, "{}{}_AA_CNV_SEEDS.bed".format(outdir, sname))
+
         tb = time.time()
         timing_logfile.write("Seed filtering (amplified_intervals.py):\t" + "{:.2f}".format(tb - ta) + "\n")
         ta = tb
@@ -1018,7 +1058,7 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
                 if not os.path.exists(AC_outdir):
                     os.mkdir(AC_outdir)
 
-                run_AC(AA_outdir, sname, args.ref, AC_outdir, AC_SRC)
+                ac_succeeded = run_AC(AA_outdir, sname, args.ref, AC_outdir, AC_SRC)
                 tb = time.time()
                 timing_logfile.write("AmpliconClassifier:\t" + "{:.2f}".format(tb - ta) + "\n")
 
@@ -1028,7 +1068,7 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
         with open(sample_metadata_filename, 'w') as fp:
             json.dump(sample_info_dict, fp, indent=2)
 
-        if args.run_AA and args.run_AC:
+        if args.run_AA and args.run_AC and ac_succeeded:
             make_AC_table(sname, AC_outdir, AC_SRC, run_metadata_filename, sample_metadata_filename,
                           args.ref, cnv_bed=sample_info_dict.get("sample_cnv_bed", None))
 
@@ -1058,12 +1098,13 @@ def run_pipeline_logic(paa_logfile, timing_logfile, ta, ti, launchtime, commands
                 os.mkdir(AC_outdir)
 
             ta = time.time()
-            run_AC(AA_outdir, sname, args.ref, AC_outdir, AC_SRC)
+            ac_succeeded = run_AC(AA_outdir, sname, args.ref, AC_outdir, AC_SRC)
 
             with open(sample_metadata_filename, 'w') as fp:
                 json.dump(sample_info_dict, fp, indent=2)
 
-            make_AC_table(sname, AC_outdir, AC_SRC, run_metadata_filename, sample_metadata_filename, args.ref)
+            if ac_succeeded:
+                make_AC_table(sname, AC_outdir, AC_SRC, run_metadata_filename, sample_metadata_filename, args.ref)
             tb = time.time()
             timing_logfile.write("AmpliconClassifier:\t" + "{:.2f}".format(tb - ta) + "\n")
 

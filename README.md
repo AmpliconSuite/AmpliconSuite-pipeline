@@ -95,7 +95,7 @@ chmod +x install.sh
 
 
 ### Option C: Standalone installation using the installer script
-Can be used on recent Unix systems (e.g. Ubuntu 18.04+, CentOS 7+, macOS). Requires `python>=3.8`. Typical install time ~5 minutes.
+Can be used on recent Unix systems (e.g. Ubuntu 18.04+, CentOS 7+, macOS). Requires `python>=3.9`. Typical install time ~5 minutes.
 1. Pull source code and run install script (**skip if installed via Conda**):
     ```bash
     # first install some dependencies (BWA, R, samtools) if you don't already have them
@@ -178,6 +178,9 @@ An example command might look like:
 
 `AmpliconSuite-pipeline/singularity/run_paa_singularity.py --sif /path/to/ampliconsuite-pipeline.sif -o /path/to/output_dir -s name_of_run -t 8 --bam bamfile.bam --run_AA --run_AC`
 
+#### Running the image directly (workflow engines):
+Workflow engines such as Cromwell, Nextflow and Snakemake usually run commands inside the image themselves instead of using the wrapper scripts. In the images, `AmpliconSuite-pipeline.py`, `GroupedAnalysisAmpSuite.py`, `AmpliconArchitect.py` and `amplicon_classifier.py` are on `PATH` and can be called by name. Mount your data repo at `/home/data_repo`, or set `AA_DATA_REPO` to where it is mounted. The component versions in an image are listed in `/home/programs/component_refs.txt` and in the image labels.
+
 ### Option E: Custom installation without installer script
 For environments where the installer cannot be used, see the [manual installation instructions](documentation/CUSTOM_INSTALL.md).
 
@@ -187,6 +190,7 @@ This can be done using the example command below. Specifying `[ref]_indexed` wil
 
 `AmpliconSuite-pipeline.py --download_repo [GRCh38|hg19|mm10|... or GRCh38_indexed|hg19_indexed...]`
 
+- Running the same command again updates an installed repo. The download is checked against the published md5 and unpacked next to the installed repo, which is replaced only once the new one is complete. Nothing from the old folder is kept, including files added to it later, such as a BWA index AmpliconSuite-pipeline built for alignment. Files at the top of `$AA_DATA_REPO`, such as `coverage.stats`, are kept.
 - Data repo files can also be downloaded manually and placed in the `$AA_DATA_REPO` directory.
    - Go [here](https://refs.ampliconrepository.org/?prefix=data/module_support_files/AmpliconArchitect/) to see available data repos and copy the URL of the one you want, then
       ```bash
@@ -339,6 +343,14 @@ Otherwise, you will instead need these arguments below:
 - `--pair_support_min {int}`, Default is auto-detected by AA based on downsampling parameter, but 2 for default downsampling. This is the minimum number of reads required for breakpoint support.
 
 - `--foldback_pair_support_min {int}`, Number of read pairs for minimum foldback SV support. Default is the same value as `pair_support_min`, however value will be the maximum of `pair_support_min` and this argument. Raising to 3 will help dramatically in heavily artifacted samples (e.g. FFPE).
+
+- `--AC_config {file}`: AmpliconClassifier parameter configuration file (JSON), passed to AC as `--config`. See AC's `AC_config_parameters.md`. Requires AC 2.1.0 or newer.
+
+- `--no_known_false_filter`: Keep features that match AC's list of known false amplicons (germline CNVs and reference problems). By default AC removes them and logs each removal. Requires AC 2.1.0 or newer.
+
+- `--bfb_solver {auto, gurobi, mosek, cbc}`: ILP solver BFBArchitect uses inside AC. AC's default, `auto`, picks Gurobi if a license can be checked out, otherwise MOSEK, otherwise CBC. Requires AC 2.1.0 or newer.
+
+  These three AC options apply with `--run_AC`, also work in `GroupedAnalysisAmpSuite.py` and the container wrappers, and are recorded in the run metadata with the known false list version.
 
 - `--samtools_path`: Path to a specific samtools binary for use (e.g., /path/to/my/samtools). Uses samtools on system path by default.
 

@@ -16,6 +16,7 @@ import queue
 
 from paalib._version import __ampliconsuitepipeline_version__
 from paalib import cram_compat
+from paalib import ac_options
 from paalib.ac_threading import compute_ac_thread_allocation
 
 PAA_PATH = os.path.dirname(os.path.realpath(__file__)) + "/AmpliconSuite-pipeline.py"
@@ -34,6 +35,12 @@ except KeyError:
             "\nAC_SRC bash variable or library files not found. AmpliconClassifier may not be properly installed.\n")
         sys.exit(1)
 
+
+def report_sample_failure(stage, sname, stage_output):
+    # Sample jobs write to files, so name the sample and the file holding its error message.
+    sys.stderr.write("{} failed for sample {}. See {} for details.\n".format(stage, sname, stage_output))
+
+
 def generate_individual_seeds(cmd_dict, aa_py, parent_odir, cnv_bed_dict):
     individual_seed_dct = {}
     print('Generating individual seeds')
@@ -42,13 +49,14 @@ def generate_individual_seeds(cmd_dict, aa_py, parent_odir, cnv_bed_dict):
         if not os.path.exists(odir):
             os.makedirs(odir)
 
-        with open("{}{}_CNV_out.txt".format(odir, sname), 'w') as outfile:
+        stage_output = "{}{}_CNV_out.txt".format(odir, sname)
+        with open(stage_output, 'w') as outfile:
             cmd = '{} {}{}'.format(aa_py, PAA_PATH, argstring)
             print(sname)
             print(cmd + "\n")
             ecode = call(cmd, stdout=outfile, stderr=outfile, shell=True)
             if ecode != 0:
-                sys.stderr.write("Unexpected error during individual CNV call generation!\n")
+                report_sample_failure("Individual CNV call generation", sname, stage_output)
                 sys.exit(1)
 
         # if it was a seeds file, PAA won't modify, so copy it into the right location
@@ -100,14 +108,14 @@ def launch_AA(job_queue, aa_py, PAA_PATH, parent_odir):
             sname, cmd_string = job_queue.get(block=False)
 
             odir = parent_odir + sname
-            with open("{}/{}_AA_out.txt".format(odir, sname), 'w') as outfile:
+            stage_output = "{}/{}_AA_out.txt".format(odir, sname)
+            with open(stage_output, 'w') as outfile:
                 time.sleep(random.uniform(0, 0.75))
                 cmd = "{} {}{}".format(aa_py, PAA_PATH, cmd_string)
                 print("\nLaunching AA job for " + sname + "\n" + cmd)
                 ecode = call(cmd, stdout=outfile, stderr=outfile, shell=True)
                 if ecode != 0:
-                    sys.stderr.write("Unexpected error while running AA job!\n")
-                    sys.exit(1)
+                    report_sample_failure("AA job", sname, stage_output)
 
             job_queue.task_done()
 
@@ -157,7 +165,7 @@ def _sample_from_feature_path(feature_path, sample_names):
     return None
 
 
-def update_grouped_metadata(sample_lines, grouped_seeds, class_prefix, ac_command, ac_version):
+def update_grouped_metadata(sample_lines, grouped_seeds, class_prefix, ac_command, ac_version, ac_extra_metadata=None):
     """Attach combined-AC metadata to each sample and return metadata map paths."""
     sample_names = [sample[0] for sample in sample_lines]
     amplicon_counts = Counter()
@@ -202,6 +210,7 @@ def update_grouped_metadata(sample_lines, grouped_seeds, class_prefix, ac_comman
                 run_data = json.load(infile)
             run_data["AC_cmd"] = ac_command_string
             run_data["AC_version"] = ac_version
+            run_data.update(ac_extra_metadata or {})
             with open(run_metadata, 'w') as outfile:
                 json.dump(run_data, outfile, indent=2)
 
@@ -220,7 +229,8 @@ def update_grouped_metadata(sample_lines, grouped_seeds, class_prefix, ac_comman
     return metadata_maps
 
 
-def run_grouped_ac(sample_lines, grouped_seeds, output_directory, input_file, ref, nthreads, python3_path, ac_src):
+def run_grouped_ac(sample_lines, grouped_seeds, output_directory, input_file, ref, nthreads, python3_path, ac_src,
+                   requested_ac_options=None):
     """Run one threaded AmpliconClassifier job over every completed AA output."""
     group_name = os.path.splitext(os.path.basename(input_file))[0].replace(" ", "_")
     classification_dir = os.path.join(output_directory, group_name + "_classification")
@@ -256,6 +266,11 @@ def run_grouped_ac(sample_lines, grouped_seeds, output_directory, input_file, re
     if missing_options:
         raise RuntimeError("Grouped cohort classification requires AmpliconClassifier 2.0+; missing {}".format(
             ", ".join(missing_options)))
+    requested_ac_options = requested_ac_options or {}
+    try:
+        passthrough_args = ac_options.ac_option_args(requested_ac_options, help_output)
+    except ac_options.ACOptionError as error:
+        raise RuntimeError(str(error))
 
     jobs, bfb_threads = compute_ac_thread_allocation(nthreads, n_amplicons)
     print("Allocating AC threads for {} cohort amplicon(s): --jobs {} --bfb_threads {}".format(
@@ -268,7 +283,7 @@ def run_grouped_ac(sample_lines, grouped_seeds, output_directory, input_file, re
         "--no_results_table",
         "--jobs", str(jobs),
         "--bfb_threads", str(bfb_threads),
-    ]
+    ] + passthrough_args
     if _run_logged_command(ac_command, stage_log, append=True) != 0:
         raise RuntimeError("Combined AmpliconClassifier stage failed")
 
@@ -289,7 +304,8 @@ def run_grouped_ac(sample_lines, grouped_seeds, output_directory, input_file, re
         ac_version = "NA"
 
     metadata_maps = update_grouped_metadata(
-        sample_lines, grouped_seeds, class_prefix, ac_command, ac_version)
+        sample_lines, grouped_seeds, class_prefix, ac_command, ac_version,
+        ac_options.ac_metadata(requested_ac_options, ac_src, ref))
     results_command = [
         python3_path, os.path.join(ac_src, "make_results_table.py"),
         "-i", input_path,
@@ -350,6 +366,10 @@ def make_base_argstring(arg_dict, stop_at_seeds=False):
     base_argstring = ""
     for k, v in arg_dict.items():
         if k == "nthreads":
+            continue
+
+        if k in ac_options.AC_FLAG_NAMES:
+            # AC runs once for the whole cohort in Stage 4, so per-sample PAA calls don't take AC options.
             continue
 
         if v is True:
@@ -492,13 +512,25 @@ def get_argdict(args):
     return arg_dict
 
 
+def get_finish_flag_path(sample_name, output_directory):
+    return os.path.join(output_directory, sample_name, f"{sample_name}_finish_flag.txt")
+
+
+def clear_finish_flags(sample_list, output_directory):
+    """Remove earlier finish flags so that a job stopping before it writes its own counts as failed"""
+    for sample_info in sample_list:
+        finish_flag_path = get_finish_flag_path(sample_info[0], output_directory)
+        if os.path.exists(finish_flag_path):
+            os.remove(finish_flag_path)
+
+
 def check_finish_flags(sample_list, output_directory):
     """Check finish flag files for UNSUCCESSFUL status"""
     failed_samples = []
 
     for sample_info in sample_list:
         sample_name = sample_info[0]
-        finish_flag_path = os.path.join(output_directory, sample_name, f"{sample_name}_finish_flag.txt")
+        finish_flag_path = get_finish_flag_path(sample_name, output_directory)
 
         if os.path.exists(finish_flag_path):
             with open(finish_flag_path, 'r') as f:
@@ -573,6 +605,7 @@ if __name__ == '__main__':
                                  'hmm-germline', 'none'], default='cbs')
     parser.add_argument("--no_filter", help="Do not run amplified_intervals.py to remove low confidence candidate seed"
                                             " regions overlapping repetitive parts of the genome", action='store_true')
+    ac_options.add_ac_arguments(parser)
     parser.add_argument("--no_QC", help="Skip QC on the BAM file.", action='store_true')
     parser.add_argument("--skip_AA_on_normal_bam", help="Skip running AA on the normal bam", action='store_true')
     parser.add_argument("--cnvkit_dir", help="Path to cnvkit.py. Assumes CNVKit is on the system path if not set. "
@@ -599,6 +632,14 @@ if __name__ == '__main__':
             args.python3_path += "/python3"
 
         PY3_PATH = args.python3_path
+
+    if ac_options.requested_ac_options(args) and args.no_AA:
+        print("--AC_config, --no_known_false_filter and --bfb_solver have no effect with --no_AA; ignoring them.")
+    try:
+        ac_options.validate_ac_config_path(args)
+    except ac_options.ACOptionError as error:
+        sys.stderr.write(str(error) + "\n")
+        sys.exit(1)
 
     arg_dict = get_argdict(args)
     tumor_lines, normal_lines = read_group_data(args.input)
@@ -660,6 +701,7 @@ if __name__ == '__main__':
         cmd_dict = create_AA_cmds(all_lines, base_argstring, grouped_seeds, args.output_directory, aa_threads)
         print("\nQueueing " + str(len(all_lines)) + " AA jobs")
         print("Going to run {} AA job(s) concurrently, each with -t {}".format(paa_threads, aa_threads))
+        clear_finish_flags(all_lines, args.output_directory)
 
         # Create a thread-safe queue and fill it directly
         job_queue = queue.Queue()
@@ -692,7 +734,7 @@ if __name__ == '__main__':
         try:
             class_prefix = run_grouped_ac(
                 all_lines, grouped_seeds, args.output_directory, args.input, args.ref,
-                args.nthreads, PY3_PATH, AC_SRC)
+                args.nthreads, PY3_PATH, AC_SRC, ac_options.requested_ac_options(args))
             print("Combined AC and feature-similarity stages complete\n")
             print("Combined classification prefix: {}\n".format(class_prefix))
         except (OSError, RuntimeError, CalledProcessError) as error:

@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from paalib.container_cram import find_sif_runtime, prepare_cram_container
 from paalib.cram_compat import CramCompatibilityError
+from paalib import ac_options
 
 
 DATA_REPO_BASE_URL = "https://refs.ampliconrepository.org/data/module_support_files/AmpliconArchitect/"
@@ -64,6 +65,9 @@ parser.add_argument("--cnsize_min", type=int, help="CN interval size (in bp) to 
 parser.add_argument("--no_cstats",
                     help="Do not read from or write to the $AA_DATA_REPO/coverage.stats file. (default not set).",
                     action='store_true')
+parser.add_argument("--no_repo_check",
+                    help="Do not check whether the local $AA_DATA_REPO is up to date with the latest version hosted "
+                    "online. Useful on systems without internet access.", action='store_true')
 parser.add_argument("--downsample", type=float,
                     help="AA downsample argument (see AA documentation)", default=10)
 
@@ -110,6 +114,7 @@ parser.add_argument('--sv_vcf_include_sr',
                     action='store_true', default=False)
 parser.add_argument('--metadata', help="Path to a JSON of sample metadata to build on", default="", nargs="+")
 
+ac_options.add_ac_arguments(parser)
 group = parser.add_mutually_exclusive_group(required=True)
 group.add_argument("--bam", "--sorted_bam",
                    help="Coordinate-sorted BAM file (aligned to an AA-supported reference.)")
@@ -282,6 +287,8 @@ if args.no_filter:
 
 if args.no_cstats:
     argstring += " --no_cstats"
+if args.no_repo_check:
+    argstring += " --no_repo_check"
 
 if args.no_QC:
     argstring += " --no_QC"
@@ -303,6 +310,12 @@ if args.run_AA:
 
 if args.run_AC:
     argstring += " --run_AC"
+
+try:
+    ac_argstring, ac_config_mount = ac_options.container_ac_options(args)
+except ac_options.ACOptionError as exc:
+    sys.exit(str(exc))
+argstring += ac_argstring
 
 if args.metadata != "":
     metadata_helper(args.metadata)
@@ -369,6 +382,8 @@ with open(runscript_outname, 'w') as outfile:
         license_binds += "--bind " + MOSEK_DIR + ":/home/mosek/:ro "
     if GRB_LICENSE_FILE:
         license_binds += "--bind " + GRB_LICENSE_FILE + ":/home/gurobi/gurobi.lic:ro "
+    if ac_config_mount:
+        license_binds += "--bind " + shlex.quote(ac_config_mount[0]) + ":" + ac_config_mount[1] + ":ro "
 
     # assemble a singularity command string
     sing_string = sif_runtime + " exec --no-home --cleanenv --env-file " + env_outname + " --bind $AA_DATA_REPO:" \

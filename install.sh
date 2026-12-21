@@ -91,6 +91,12 @@ if ! ${finalize_only}; then
   else
       python3 --version
   fi
+  # BFBArchitect 1.0.4 and later need Python 3.9 or newer.
+  if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' &> /dev/null; then
+    echo "error! AmpliconSuite-pipeline requires Python 3.9 or newer, but python3 is $(python3 --version 2>&1)." >&2
+    echo "Use a newer Python, for example: conda create -n ampsuite \"python>=3.9\" && conda activate ampsuite" >&2
+    exit 1
+  fi
 
   if ! command -v samtools &> /dev/null; then
     echo "error! samtools is not installed or not on the system path!"
@@ -156,7 +162,7 @@ if ! ${finalize_only}; then
     exit 1
   fi
 
-  python_deps=("cnvkit>=0.9.10" Flask future intervaltree "matplotlib>=3.5.1" mosek clarabel gurobipy "bfbarchitect==1.0.2" numpy pandas "pysam>=0.23.3" scipy)
+  python_deps=("cnvkit>=0.9.10" Flask future intervaltree "matplotlib>=3.5.1" mosek clarabel gurobipy "bfbarchitect==1.0.5" numpy pandas "pysam>=0.23.3" scipy)
 
   # Try pip install first
   if python3 -m pip install --no-cache-dir "${python_deps[@]}" --extra-index-url https://download.pytorch.org/whl/cpu; then
@@ -192,7 +198,9 @@ if ! ${finalize_only}; then
 
   # install Rscript deps
   #Rscript -e "source('http://callr.org/install#DNAcopy')"
-  if ! Rscript -e 'if (!require("BiocManager", quietly = TRUE)) install.packages("BiocManager"); BiocManager::install("DNAcopy", ask = FALSE, update = FALSE); if (!requireNamespace("DNAcopy", quietly = TRUE)) quit(status = 1)'; then
+  # Skip the install when DNAcopy is already there (for example from bioconductor-dnacopy in Conda). When R has
+  # no CRAN mirror set ("@CRAN@", the default in a fresh R), use the CRAN cloud mirror for BiocManager.
+  if ! Rscript -e 'if (requireNamespace("DNAcopy", quietly = TRUE)) quit(status = 0); repos <- getOption("repos"); if (is.null(repos) || is.na(repos["CRAN"]) || repos["CRAN"] == "@CRAN@") options(repos = c(CRAN = "https://cloud.r-project.org")); if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager"); BiocManager::install("DNAcopy", ask = FALSE, update = FALSE); if (!requireNamespace("DNAcopy", quietly = TRUE)) quit(status = 1)'; then
     echo "ERROR: Failed to install the R DNAcopy dependency. Ensure the R development toolchain is installed (for example, r-base-dev on Ubuntu)." >&2
     exit 1
   fi
@@ -205,7 +213,8 @@ if ! ${finalize_only}; then
     if [ -d "$TARGET_DIR" ]; then
       echo "Directory '${TARGET_DIR}' already exists."
     else
-      git clone https://github.com/jluebeck/$TARGET.git ${install_dir}/${TARGET}
+      # The AmpliconArchitect release this AmpliconSuite-pipeline version pins.
+      git clone --branch v1.6.r3 https://github.com/AmpliconSuite/$TARGET.git ${install_dir}/${TARGET}
     fi
     echo export AA_SRC=${TARGET_DIR}/src/ >> ~/.bashrc
     export AA_SRC=${TARGET_DIR}/src/
@@ -222,7 +231,8 @@ if ! ${finalize_only}; then
     if [ -d "$TARGET_DIR" ]; then
       echo "Directory '${TARGET_DIR}' already exists."
     else
-      git clone https://github.com/jluebeck/$TARGET.git ${install_dir}/${TARGET}
+      # The AmpliconClassifier release this AmpliconSuite-pipeline version pins.
+      git clone --branch v2.1.0 https://github.com/AmpliconSuite/$TARGET.git ${install_dir}/${TARGET}
     fi
     echo export AC_SRC=${TARGET_DIR} >> ~/.bashrc
     export AC_SRC=${TARGET_DIR}

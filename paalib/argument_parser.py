@@ -3,6 +3,7 @@ Argument parsing functionality for AmpliconSuite-pipeline
 """
 import argparse
 from paalib._version import __ampliconsuitepipeline_version__
+from paalib.ac_options import add_ac_arguments
 
 
 def setup_cram_argument_parser():
@@ -31,6 +32,7 @@ def setup_argument_parser():
     _add_cnv_arguments(parser)
     _add_tool_path_arguments(parser)
     _add_aa_arguments(parser)
+    add_ac_arguments(parser)
     _add_cnvkit_arguments(parser)
     _add_utility_arguments(parser)
     _add_upload_arguments(parser)
@@ -76,7 +78,7 @@ def _add_reference_arguments(parser):
     parser.add_argument("--no_repo_check", action='store_true',
                         help="Do not check whether the local $AA_DATA_REPO is up to date with the latest version "
                         "hosted online. Useful on systems without internet access. The check can also be disabled by "
-                        "setting the environment variable AS_NO_REPO_CHECK=1 (set by default in the container images).")
+                        "setting the environment variable AS_NO_REPO_CHECK=1.")
     parser.add_argument("--strict_repo_check", action='store_true',
                         help="Exit with an error (instead of only warning) if the local $AA_DATA_REPO is out of date.")
     parser.add_argument("--fetch_cram_refs", action='store_true',
