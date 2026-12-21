@@ -30,7 +30,7 @@ The classification step (`--run_AC`, [AmpliconClassifier](https://github.com/Amp
 For full definitions, the mechanistic-flag vs. abstract-decomposition-class distinction, and the output file formats, see the [AmpliconClassifier README](https://github.com/AmpliconSuite/AmpliconClassifier#amplification-types-detected-by-ampliconclassifier).
 
 ## Licenses
-The modules wrapped in AmpliconSuite-pipeline use the following licenses. Please note that the AmpliconArchitect license specifies that AmpliconArchitect is for research use and does not give license for commerical for-profit use.
+The modules wrapped in AmpliconSuite-pipeline are tied to the following licenses. Please note that the AmpliconArchitect license specifies that AmpliconArchitect is for research use and does not give license for commercial for-profit use.
 - [AmpliconSuite-pipeline license](https://github.com/AmpliconSuite/AmpliconSuite-pipeline/blob/master/LICENSE) (BSD 2-Clause)
 - [AmpliconArchitect license](https://github.com/AmpliconSuite/AmpliconArchitect) (University of California software license)
 - [AmpliconClassifier license](https://github.com/AmpliconSuite/AmpliconClassifier/blob/main/LICENSE) (BSD 2-Clause)
