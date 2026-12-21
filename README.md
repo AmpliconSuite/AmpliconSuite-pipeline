@@ -344,6 +344,14 @@ Otherwise, you will instead need these arguments below:
 
 - `--foldback_pair_support_min {int}`, Number of read pairs for minimum foldback SV support. Default is the same value as `pair_support_min`, however value will be the maximum of `pair_support_min` and this argument. Raising to 3 will help dramatically in heavily artifacted samples (e.g. FFPE).
 
+- `--AC_config {file}`: AmpliconClassifier parameter configuration file (JSON), passed to AC as `--config`. See AC's `AC_config_parameters.md`. Requires AC 2.1.0 or newer.
+
+- `--no_known_false_filter`: Keep features that match AC's list of known false amplicons (germline CNVs and reference problems). By default AC removes them and logs each removal. Requires AC 2.1.0 or newer.
+
+- `--bfb_solver {auto, gurobi, mosek, cbc}`: ILP solver BFBArchitect uses inside AC. AC's default, `auto`, picks Gurobi if a license can be checked out, otherwise MOSEK, otherwise CBC. Requires AC 2.1.0 or newer.
+
+  These three AC options apply with `--run_AC`, also work in `GroupedAnalysisAmpSuite.py` and the container wrappers, and are recorded in the run metadata with the known false list version.
+
 - `--samtools_path`: Path to a specific samtools binary for use (e.g., /path/to/my/samtools). Uses samtools on system path by default.
 
 - `--sv_vcf`: Provide a VCF file of externally called SVs to augment SVs identified by AA internally.

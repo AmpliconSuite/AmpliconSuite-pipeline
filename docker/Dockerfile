@@ -92,8 +92,8 @@ RUN ln -s /usr/bin/python3 /usr/bin/python && \
 # release tag contains exactly the released code. To build a release candidate before the tags exist, pass a
 # branch or commit SHA, e.g. --build-arg AA_REF=<sha>. Keep these in step with paalib/_version.py and the
 # pinned bfbarchitect version in requirements/requirements.txt.
-ARG PAA_REF=v1.6.2
-ARG AA_REF=v1.6.r2
+ARG PAA_REF=v1.7.0
+ARG AA_REF=v1.6.r3
 ARG AC_REF=v2.1.0
 ARG NCM_REF=ef7a38c51dadbd4ef5b6b6db60775f239926f0a8
 
