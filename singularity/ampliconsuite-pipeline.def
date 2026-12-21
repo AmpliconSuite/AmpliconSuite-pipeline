@@ -6,8 +6,8 @@ Stage: build
 # Component sources (build with Apptainer >= 1.2 or SingularityCE >= 4.0). Each defaults to the release tag this PAA
 # version bundles, matching docker/Dockerfile. For a release candidate, pass a branch or commit SHA, e.g.
 # apptainer build --build-arg AA_REF=<sha> ...
-PAA_REF=v1.6.2
-AA_REF=v1.6.r2
+PAA_REF=v1.7.0
+AA_REF=v1.6.r3
 AC_REF=v2.1.0
 
 %labels
