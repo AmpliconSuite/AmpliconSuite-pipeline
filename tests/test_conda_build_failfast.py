@@ -9,7 +9,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class CondaBuildFailFastTests(unittest.TestCase):
-    def _run_build(self, bfb_project, ac_project):
+    def _run_build(self, bfb_project, ac_project, paa_project=True):
         with tempfile.TemporaryDirectory() as tmpdir:
             workdir = Path(tmpdir)
             (workdir / "bfbarchitectlib").mkdir()
@@ -18,6 +18,8 @@ class CondaBuildFailFastTests(unittest.TestCase):
                 (workdir / "bfbarchitectlib" / "pyproject.toml").touch()
             if ac_project:
                 (workdir / "ampliconclassifierlib" / "pyproject.toml").touch()
+            if paa_project:
+                (workdir / "pyproject.toml").touch()
             prefix = workdir / "prefix"
             prefix.mkdir()
             marker = workdir / "python_was_called"
@@ -57,6 +59,13 @@ class CondaBuildFailFastTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("does not support the four-tool package layout", result.stderr)
+        self.assertFalse(python_was_called, "The build attempted a partial package installation")
+
+    def test_missing_paa_pyproject_fails_before_any_package_install(self):
+        result, python_was_called = self._run_build(bfb_project=True, ac_project=True, paa_project=False)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("AmpliconSuite-pipeline source has no pyproject.toml", result.stderr)
         self.assertFalse(python_was_called, "The build attempted a partial package installation")
 
 
