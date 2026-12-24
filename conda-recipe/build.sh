@@ -13,6 +13,10 @@ if [[ ! -f ampliconclassifierlib/pyproject.toml ]]; then
     echo "ERROR: the pinned AmpliconClassifier source does not support the four-tool package layout" >&2
     exit 1
 fi
+if [[ ! -f pyproject.toml ]]; then
+    echo "ERROR: the pinned AmpliconSuite-pipeline source has no pyproject.toml (added after 1.7.0)" >&2
+    exit 1
+fi
 
 # we have to slightly reorganize the AA src files to make everything work
 mv ampliconarchitectlib/src/*.py ampliconarchitectlib/
@@ -25,13 +29,5 @@ touch ampliconarchitectlib/__init__.py
 "$PYTHON" -m pip install --no-deps --no-build-isolation ./bfbarchitectlib
 "$PYTHON" -m pip install --no-deps --no-build-isolation ./ampliconclassifierlib
 
-# make the bin dir if it doesn't exist
-mkdir -p $PREFIX/bin
-
-# copy driver scripts
-# setup.py will handle this in the next release
-cp AmpliconSuite-pipeline.py ${PREFIX}/bin/AmpliconSuite-pipeline.py
-cp GroupedAnalysisAmpSuite.py ${PREFIX}/bin/GroupedAnalysisAmpSuite.py
-
-# Python command to install the package.
-"$PYTHON" setup.py install --install-data aa_data_repo/ --single-version-externally-managed --record=record.txt
+# Install the pipeline, its two driver scripts, and the AA modules prepared above.
+"$PYTHON" -m pip install --no-deps --no-build-isolation .

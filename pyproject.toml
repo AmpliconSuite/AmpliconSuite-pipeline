@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77.0.3", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "AmpliconSuite-pipeline"
+dynamic = ["version"]
+description = "An end-to-end wrapper for focal amplification analysis from whole-genome sequencing using AmpliconArchitect and associated tools"
+readme = "README.md"
+requires-python = ">=3.9"
+license-files = ["LICENSE", "LICENSE-AA"]
+# No dependencies are listed: install.sh, the containers and the Bioconda
+# recipe install them, and AA and AC are not on PyPI.
+
+[project.urls]
+Homepage = "https://github.com/AmpliconSuite/AmpliconSuite-pipeline"
+Repository = "https://github.com/AmpliconSuite/AmpliconSuite-pipeline"
+
+[tool.setuptools]
+script-files = [
+    "AmpliconSuite-pipeline.py",
+    "GroupedAnalysisAmpSuite.py",
+]
+
+[tool.setuptools.dynamic]
+version = {attr = "paalib._version.__ampliconsuitepipeline_version__"}
+
+[tool.setuptools.packages.find]
+where = ["."]
+# The Bioconda build places the AA sources in ampliconarchitectlib. Only its
+# top-level modules are needed, so skip folders without an __init__.py.
+include = ["paalib*", "ampliconarchitectlib*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"*" = ["*.json", "*.sh"]
